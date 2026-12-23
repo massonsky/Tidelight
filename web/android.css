@@ -1,0 +1,77 @@
+body.android {
+  --dock-gap:max(16px,env(safe-area-inset-bottom));
+  -webkit-tap-highlight-color:transparent;
+  overscroll-behavior:none;
+}
+.android #hud #wallpaper[hidden],.android #titlebar[hidden],.android #hud :is(.divider,kbd,#keys,#full),
+.android #panel :is(#auto-source,#source-modes + section),
+.android #palette kbd,
+.android #hud [data-tip]::after {display:none!important}
+.android #hud {
+  width:min(360px,calc(100vw - 24px));padding:7px;
+  justify-content:space-between;gap:2px
+}
+.android #hud button {min-width:0;padding:0;flex:1;min-height:48px;touch-action:manipulation}
+.android #hud button span:not(#swatch) {display:none}
+.android #hud #pause {flex:0 0 48px}
+.android #hud svg {width:23px;height:23px}
+.android #hud #swatch {width:23px;height:23px}
+.android :is(#panel,#settings) {
+  max-height:calc(100dvh - 2 * var(--dock-gap));padding:18px;
+  width:min(600px,calc(100vw - 20px));border-radius:30px;overscroll-behavior:contain
+}
+.android #panel #source-modes button {min-height:48px;font-size:14px}
+.android #panel #source-hint {font-size:13px;line-height:1.45;margin-top:12px}
+.android #panel output:empty {display:none}
+.android :is(#close,#done) {width:44px;height:44px}
+.android #settings input[type=range] {height:32px;touch-action:pan-y}
+.android :is(#palette,#choices) button {min-height:44px}
+.android #notice {text-align:center;overflow-wrap:anywhere;white-space:normal}
+.android #titlebar {top:var(--dock-gap);max-width:calc(100vw - 28px)}
+.android #titlebar #track-chip {min-height:44px}
+.android #media-permission:not([hidden]) {
+  margin-top:16px;padding:15px 16px;border-radius:22px;
+  background:#ffffff0c;box-shadow:var(--chip)
+}
+.android #media-status {font-size:13px;line-height:1.45;color:#edf7f9;margin-top:5px}
+.android #panel #media-access {margin-top:12px;min-height:44px;width:100%;border-radius:22px}
+.android #panel :is(#volume-row,#timeline),.android #track-actions:not(:has(button:not([hidden]))) {display:none}
+.android #panel #transport {
+  position:static;opacity:1;transform:none;pointer-events:auto;margin:12px 0 0
+}
+.android #panel #island-time {height:40px;font-size:12px}
+.android #panel #scrub {height:40px;touch-action:pan-y}
+.android #scrub::-webkit-slider-thumb {width:14px;height:14px}
+.android #panel #playback {height:56px}
+.android #panel #playback button {
+  display:grid;place-items:center;width:48px;height:48px;border-radius:50%;
+  background:#ffffff12;box-shadow:var(--chip)
+}
+.android #panel #playback #play-track {color:#0c1720;background:#fafefe}
+
+body.android-wallpaper :is(nav,dialog,#choices,#palette,#help,#notice) {display:none!important}
+.android #hud #wallpaper {min-width:42px}
+
+/* Wide screens have room for the same labels as the desktop dock. */
+@media (min-width:720px) {
+  .android #hud {width:min(740px,calc(100vw - 32px));gap:6px}
+  .android #hud button {flex:1 1 auto;width:auto;padding-inline:10px;justify-content:center}
+  .android #hud button span:not(#swatch) {display:inline}
+  .android #hud #wallpaper {flex:0 0 48px}
+  .android #settings {width:min(740px,calc(100vw - 32px));padding:22px 26px}
+  .android #panel {width:480px}
+  .android #settings #switcher button {min-height:46px}
+}
+@media (orientation:landscape) and (max-height:540px) {
+  body.android {--dock-gap:8px}
+  .android :is(#settings,#panel) {padding:10px 18px;border-radius:24px}
+  .android #settings .page {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;align-content:start}
+  .android #settings :is(.preset-head,#switcher,#actions) {margin:6px 0}
+  .android #settings input[type=range] {margin-top:2px}
+  .android #settings .eq-row {flex-wrap:wrap;gap:4px}
+  .android #settings .eq-row label {width:auto}
+  .android #settings #viewport {overflow:clip}
+  .android #settings #pages {align-items:start}
+  .android #settings #pages .page[inert] {max-height:0;overflow:hidden}
+  .android #panel #transport {margin-top:4px}
+}

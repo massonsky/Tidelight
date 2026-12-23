@@ -1,0 +1,10 @@
+{
+  "KPackageStructure": "Plasma/Wallpaper",
+  "KPlugin": {
+    "Id": "app.tidelight.desktop",
+    "Name": "Tidelight",
+    "Description": "Live music visualization controlled by Tidelight",
+    "Icon": "preferences-desktop-wallpaper",
+    "Version": "1.0"
+  }
+}

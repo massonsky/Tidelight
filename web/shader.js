@@ -4,6 +4,7 @@ const fragment = `
 precision highp float;
 uniform vec2 size;
 uniform vec3 palette;
+uniform vec3 artwork[3];
 uniform float time;
 uniform vec4 bands;
 uniform vec3 accents; // treble, loudness, kick
@@ -56,14 +57,21 @@ void main(){
   vec2 flow = current*(.21+.09*bands.z) + curl*(.072+.04*bands.w);
   p += flow;
   p.x += .11*sin(p.y*3.1-time);
+#ifdef MOBILE
+  // Reuse the eddy field for fine detail on mobile.
+  float haze = .65*curl.x + .35*curl.y;
+  const int layers = 2;
+#else
+  const int layers = 3;
   float haze = field(p*vec2(3.4,1.9)+flow-vec2(0.,time*.35),time);
 
+#endif
   float radius = length(p);
   float edge = .92 + .095*bands.y + (.21+.13*bands.z)*field(p*1.16+vec2(.13,.4),time*.71)
              + (.48+.7*bands.w+.75*kick)*rays(atan(p.y,p.x)+.16*bands.w);
   vec3 color = vec3(.0,.064,.071)+vec3(.0,.63,.71)*smoothstep(-1.0,1.32,p.x+.08*p.y);
-  for(int k=0;k<3;k++){
-    float i = float(k);
+  for(int k=0;k<layers;k++){
+    float i = float(k)*2./float(layers-1);
     float phase = .48*bands.z + 2.13*i + time*(.41+.15*i);
     vec2 q = p + (.26*i-.28)*flow + vec2(cos(phase),sin(phase))*(.19+.035*i);
     float noise = field(1.23*q+vec2(i*2.7,1.2+i),time*.84+i);
@@ -90,7 +98,12 @@ void main(){
   vec3 wheel = clamp(abs(fract(hue+vec3(0.,.666667,.333333))*6.-3.)-1.,0.,1.);
   float dark = min(color.r,min(color.g,color.b));
   float peak = max(color.r,max(color.g,color.b));
-  if (mode != 0. || palette.y != 0.) {
+  if (mode == 6.) {
+    float depth = peak + .13*haze + .09*flow.x;
+    vec3 ink = mix(artwork[0],artwork[1],smoothstep(.46,.86,depth));
+    ink = mix(ink,artwork[2],smoothstep(.84,1.18,depth));
+    color = ink * min(1.18,peak*1.25) + .24*max(0.,peak-.94);
+  } else if (mode != 0. || palette.y != 0.) {
     color = mix(vec3(dark),vec3(peak),wheel);
     color += .14*pow(peak,3.)*(1.-wheel);
   }
@@ -113,7 +126,7 @@ function createRenderer() {
     gl.deleteShader(shader);
   }
   attach(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){gl_Position=vec4(p,0.,1.);}');
-  attach(gl.FRAGMENT_SHADER, fragment);
+  attach(gl.FRAGMENT_SHADER, mobileBudget ? '#define MOBILE\n'+fragment : fragment);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS))
     throw Error(gl.getProgramInfoLog(program));
@@ -130,10 +143,11 @@ function createRenderer() {
   document.body.append(canvas);
   canvas.addEventListener('webglcontextlost', e => e.preventDefault());
   canvas.addEventListener('webglcontextrestored', () => location.reload());
+  const art = gl.getUniformLocation(program,'artwork[0]');
   const bands = gl.getUniformLocation(program,'bands');
   const accents = gl.getUniformLocation(program,'accents');
   return (seconds, audio) => {
-    const scale = Math.min(.65, 850/Math.max(innerWidth,innerHeight));
+    const scale = Math.min(.65, 850/Math.max(innerWidth,innerHeight))*(mobileBudget?.scale ?? 1);
     const w = Math.max(1,Math.round(innerWidth*scale));
     const h = Math.max(1,Math.round(innerHeight*scale));
     if (canvas.width !== w || canvas.height !== h) {
@@ -144,6 +158,7 @@ function createRenderer() {
     gl.uniform2f(size,w,h);
     gl.uniform1f(time,seconds);
     gl.uniform3f(paletteLocation,...colorState(),colorTime);
+    if(coverActive()) gl.uniform3fv(art,coverPalette.rgb);
     gl.uniform4f(bands,...audio.slice(0,4));
     gl.uniform3f(accents,...audio.slice(4));
     gl.drawArrays(gl.TRIANGLES,0,3);

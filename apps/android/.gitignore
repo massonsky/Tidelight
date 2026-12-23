@@ -1,0 +1,7 @@
+.gradle-cache/
+src-tauri/target/
+src-tauri/gen/schemas/
+.kotlin/
+*.jks
+*.keystore
+*.p12

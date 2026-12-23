@@ -1,0 +1,43 @@
+html,body {background:transparent;margin:0;overflow:hidden;height:100%}
+button {color:inherit;font:inherit;border:none;cursor:pointer}
+button:disabled {opacity:.38;cursor:default}
+body.popup #titlebar.expanded {
+  inset:6px 0;width:calc(100vw - 16px);max-width:none;
+  border-radius:28px;--reserve:0px;
+  isolation:isolate;overflow:hidden;
+  --surface:rgb(10 14 18 / clamp(.63,var(--glass-alpha),.94));
+  box-shadow:var(--rim),inset 0 -1px 3px #fff3,0 3px 8px #0004;
+}
+.popup #titlebar::after {
+  content:"";position:absolute;inset:-35%;pointer-events:none;z-index:-2;
+  background:var(--cover) center/cover no-repeat;
+  filter:blur(clamp(12px,var(--glass-blur),42px)) saturate(1.4);
+  opacity:clamp(.12,calc(.53 - var(--glass-alpha) * .42),.38);
+}
+.popup #titlebar::before {
+  z-index:-1;mask-image:none;
+  background:radial-gradient(ellipse 155px 80px at var(--shine-x,22%) 0%,#fff3,transparent),
+    linear-gradient(172deg,#ffffff12,transparent 47%,#0002 86%,#ffffff10);
+  box-shadow:inset 0 1px 1px #fffa,inset 1px 0 3px #ffffff45,inset -1px -1px 2px #ffffff55;
+}
+.popup #titlebar #drag {display:none}
+.popup #titlebar #track-chip small {display:block}
+.popup #titlebar [data-tip]::after {display:none}
+.popup #titlebar .art {background:#ffffff14;box-shadow:var(--chip)}
+.popup #titlebar #close-popup {
+  flex:none;width:32px;height:32px;padding:0;margin-right:3px;
+  background:#ffffff17;box-shadow:var(--chip);
+  transition:background .2s,transform .22s var(--flow);
+}
+.popup #titlebar #close-popup:hover {background:#ffffff32;transform:scale(1.06)}
+.popup #titlebar #close-popup:active {transform:scale(.93)}
+.popup #close-popup svg {width:16px;height:16px;stroke-width:2.2}
+.popup #titlebar input {cursor:pointer}
+.popup #titlebar input:disabled {cursor:default}
+@keyframes arrive {from{opacity:0;transform:scale(.94,.88)}}
+@media(prefers-reduced-motion:no-preference){
+  .popup #titlebar.arriving {animation:arrive .26s var(--flow)}
+}
+@media(prefers-reduced-transparency:reduce){
+  .popup #titlebar::after {display:none}
+}

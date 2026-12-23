@@ -31,7 +31,6 @@ kbd { font:12px system-ui; padding:2px 7px; color:#dce9ed; background:#ffffff12;
 #help.visible { opacity:1; transform:translate(0,-50%) }
 #notice { pointer-events:none; bottom:22px; left:50%; transform:translateX(-50%); padding:8px 16px; white-space:nowrap }
 #notice.visible { opacity:1 }
-.full #titlebar { display:none }
 .full.idle canvas { cursor:none }
 @media(max-width:560px){#mode,#drag b,#colors svg,.divider {display:none} nav button{padding:0 7px} #titlebar{padding-left:10px}}
 @media(max-height:350px){#help{gap:2px 12px; padding:8px; font-size:12px} kbd{font-size:10px;padding:1px 4px}}
@@ -106,8 +105,9 @@ dialog, #settings {
 }
 #settings option,#settings optgroup {background:#182c34}
 #switcher {position:relative;display:flex;background:#041116;border-radius:14px;padding:4px;margin:18px 0}
-#switcher::before {content:'';position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/3);border-radius:11px;background:#214743;transition:transform .36s var(--flow)}
+#switcher::before {content:'';position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/4);border-radius:11px;background:#214743;transition:transform .36s var(--flow)}
 #switcher[data-page="1"]::before {transform:translateX(100%)}
+#switcher[data-page="3"]::before {transform:translateX(300%)}
 #switcher[data-page="2"]::before {transform:translateX(200%)}
 #switcher button {position:relative;flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:transparent;color:var(--muted);padding:10px 0;font-weight:600}
 #switcher button[aria-pressed=true] {color:var(--mint)}
@@ -164,8 +164,9 @@ button:enabled:active,select:enabled:active,#stops input:active {
   #settings input[type=range]::-webkit-slider-thumb {transition:none}
 }
 #viewport {overflow:hidden; margin:-6px; padding:6px}
-#pages {display:grid;grid-template-columns:repeat(3,100%);gap:18px;transition:transform .28s cubic-bezier(.32,.72,0,1)}
+#pages {display:grid;grid-template-columns:repeat(4,100%);gap:18px;transition:transform .28s cubic-bezier(.32,.72,0,1)}
 #pages[data-page="1"] {transform:translateX(calc(-100% - 18px))}
+#pages[data-page="3"] {transform:translateX(calc(-300% - 54px))}
 #pages[data-page="2"] {transform:translateX(calc(-200% - 36px))}
 #settings .page {min-width:0;margin:0}
 #settings .page>div:first-child {margin-top:0}

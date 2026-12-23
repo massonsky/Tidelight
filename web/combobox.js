@@ -174,5 +174,5 @@
   },true);
   window.addEventListener('resize',close);
   window.addEventListener('blur',close);
-  document.documentElement.addEventListener('pointerleave',close);
+  if(!touchApp) document.documentElement.addEventListener('pointerleave',close);
 })();

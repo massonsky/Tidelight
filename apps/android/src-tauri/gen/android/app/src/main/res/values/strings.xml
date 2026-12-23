@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">"Tidelight"</string>
+    <string name="main_activity_title">"Tidelight"</string>
+    <string name="wallpaper_description">Анимированный дым и эквалайзер в ритме музыки</string>
+</resources>

@@ -37,8 +37,8 @@ function paintSpatial(ctx,style,w,h,bands,time,opacity,scale) {
       for(let i=0;i<=64;i++) {
         const t=tau*i/64;
         const p=project([r*cos(lat)*cos(t),r*sin(lat),r*cos(lat)*sin(t)]);
-        if(prev) line(prev,p,1.15+amp*1.6,.85);
-        if(i%8===0) dot(p,1.3+amp*1.8);
+        if(prev) line(prev,p,1.5+amp*2.1,.96);
+        if(i<64 && (i+j*2)%16===0) dot(p,1.55+amp*2.2);
         prev=p;
       }
     }
@@ -74,7 +74,8 @@ function paintSpatial(ctx,style,w,h,bands,time,opacity,scale) {
         const d=r*(1+.16*amp)*radius;
         const p=[w/2+d*cos(angle)+radius*.18*sin(u*6+time),
           h/2+d*sin(angle)+radius*.12*cos(u*7+time),u*2-1];
-        if(prev) line(prev,p,1+2.5*amp,Math.min(1,(1-u)*9,u*12));
+        if(prev) line(prev,p,1.55+3.2*amp,Math.min(1,(1-u)*9,u*12));
+        if(i<64 && i%8===0) dot(p,1.6+amp*2.8,Math.min(1,(1-u)*9,u*12));
         prev=p;
       }
     }
@@ -88,7 +89,7 @@ function paintSpatial(ctx,style,w,h,bands,time,opacity,scale) {
       for(const bit of [1,2,4,8]) {
         if(i&bit) continue;
         const end=vertices[i|bit], level=bands[band++];
-        line(p,end,1.5,.6);
+        line(p,end,2,.8);
         const tip=p.map((v,k)=>v+(end[k]-v)*level);
         line(p,tip,2.5+3*level);
         dot(tip,2.6+level*2);
@@ -104,22 +105,46 @@ function paintSpatial(ctx,style,w,h,bands,time,opacity,scale) {
       for(let i=0;i<=72;i++) {
         const u=tau*i/72;
         const p=project([a*cos(u),a*sin(u),b*cos(v),b*sin(v)]);
-        if(prev) line(prev,p,1.7+bands[j]*1.8,.88);
+        if(prev) line(prev,p,1.9+bands[j]*2,.94);
+        if(i<72 && (i+2*j)%24===0) dot(p,1.6+bands[j]*2.1);
         prev=p;
       }
     }
   }
-  primitives.sort((a,b)=>a.z-b.z);
+  if(!ctx.segment) primitives.sort((a,b)=>a.z-b.z);
   const unit=Math.max(.55,radius/210);
+  // Only accent the foreground nodes, leaving the back of the mesh translucent.
+  const ink=ctx.fillStyle;
   for(const {a,b,z,size,alpha} of primitives) {
     const near=Math.max(0,Math.min(1,.5+z*.43));
-    ctx.globalAlpha=opacity*alpha*(.33+.67*near);
+    ctx.globalAlpha=opacity*alpha*(.17+.83*near);
+    if(ctx.segment) {
+      const width=unit*size*(a===b ? .64+.64*near : .54+1.2*near);
+      ctx.segment(a[0],a[1],b[0],b[1],width,ctx.globalAlpha);
+      continue;
+    }
     ctx.beginPath();
     if(a===b) {
-      ctx.arc(a[0],a[1],unit*size*(.38+.22*near),0,tau);
+      const radius=unit*size*(.32+.32*near);
+      if(near>.45) {
+        const intensity=ctx.globalAlpha;
+        ctx.globalAlpha=intensity*.19;
+        ctx.arc(a[0],a[1],radius*2.3,0,tau);
+        ctx.fill();
+        ctx.globalAlpha=intensity;
+        ctx.beginPath();
+      }
+      ctx.arc(a[0],a[1],radius,0,tau);
       ctx.fill();
+      if(near>.45) {
+        ctx.fillStyle='#ffffffce';
+        ctx.beginPath();
+        ctx.arc(a[0],a[1],radius*.52,0,tau);
+        ctx.fill();
+        ctx.fillStyle=ink;
+      }
     } else {
-      ctx.lineWidth=unit*size*(.75+.68*near);
+      ctx.lineWidth=unit*size*(.54+1.2*near);
       ctx.moveTo(a[0],a[1]);
       ctx.lineTo(b[0],b[1]);
       ctx.stroke();

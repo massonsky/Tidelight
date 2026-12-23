@@ -1,2 +1,6 @@
 /src-tauri/target
 /src-tauri/gen
+
+/dist/*.apk
+/dist/*.hap
+/apps/harmony/

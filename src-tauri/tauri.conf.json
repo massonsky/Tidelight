@@ -5,11 +5,15 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [{
-      "decorations": false, "title": "Tidelight", "width": 1100, "height": 850,
+      "visible": false, "decorations": false, "title": "Tidelight", "width": 1100, "height": 850,
       "minWidth": 320, "minHeight": 240, "center": true,
-      "backgroundColor": "#00282e"
+      "transparent": true
     }],
-    "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" }
+    "security": { "csp": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'" }
   },
-  "bundle": { "active": true, "icon": ["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.icns","icons/icon.ico"] }
+  "bundle": {
+    "active": true,
+    "linux": { "deb": { "depends": ["pulseaudio-utils"] } },
+    "icon": ["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.icns","icons/icon.ico"]
+  }
 }

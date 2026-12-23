@@ -33,10 +33,10 @@ const appearance = (() => {
     current = {ink:picker.value,colors:stops.map(input=>input.value)};
     for (const slider of sliders) current[slider.id] = slider.valueAsNumber;
 
-    localStorage.setItem(store,JSON.stringify(current));
+    sceneStorage.setItem(store,JSON.stringify(current));
   }
   let data;
-  try { data=JSON.parse(localStorage.getItem(store)); } catch { data=null; }
+  try { data=JSON.parse(sceneStorage.getItem(store)); } catch { data=null; }
   apply(data);
   root.oninput = e=>{
     const input = e.target;
@@ -50,13 +50,21 @@ const appearance = (() => {
     saved.textContent='Сохранено';
     render();
   };
-  function gradient(ctx,w,h,style,tint) {
-    const inset = style>=6 ? Math.max(0,(w-.65*Math.min(w,h))/2) : 0;
+  function inkColors() {
+    if(current.ink!=='sync') return current.colors;
+    if(coverActive()) {
+      const [,base,accent]=coverPalette.colors;
+      return [accent,'#ffffff',base];
+    }
+    const tint=187+360*colorState()[1];
+    return ['hsl('+(tint-45)+',98%,64%)','#ffffff','hsl('+(tint+64)+',98%,75%)'];
+  }
+  function gradient(ctx,w,h,style,from=style,t=1) {
+    const margin = id=>id>=6 || id===3 ? Math.max(0,(w-.54*Math.min(w,h))/2) : w*.08;
+    const inset=margin(from)*(1-t)+margin(style)*t;
     const brush = ctx.createLinearGradient(inset,0,w-inset,0);
-    const colors=current.ink==='sync' ?
-      ['hsl('+(tint-40)+',95%,72%)','#ffffff','hsl('+(tint+48)+',95%,78%)'] : current.colors;
-    colors.forEach((color,i)=>brush.addColorStop(i/2,color));
+    inkColors().forEach((color,i)=>brush.addColorStop(i/2,color));
     return brush;
   }
-  return {get current(){return current;},defaults,apply,gradient};
+  return {get current(){return current;},defaults,apply,gradient,inkColors};
 })();

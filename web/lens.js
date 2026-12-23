@@ -8,9 +8,10 @@ const lens = (() => {
   }`;
   const fragment = `#version 300 es
   precision highp float;
-  uniform sampler2D smoke, spectrum;
+  uniform sampler2D smoke, spectrum, processed;
+  uniform int passKind; // 0 original glass, 1 scene effects, 2 glass over effects
   uniform vec2 viewport, resolution;
-  uniform vec4 box, pointer, material;
+  uniform vec4 box, pointer, material, satellite;
   uniform vec3 tap;
   uniform vec4 finish, grip, selection;
   uniform vec2 split;
@@ -22,6 +23,10 @@ const lens = (() => {
   // extends 1.5% past each side, whereas the spectrum fills the viewport.
   vec3 scene(vec2 pos,float blur) {
     vec2 uv=pos/viewport;
+    if(passKind==2) {
+      float lod=log2(max(1.,blur*resolution.x/viewport.x));
+      return textureLod(processed,vec2(uv.x,1.-uv.y),lod).rgb;
+    }
     float lod=log2(max(1.,blur*float(textureSize(smoke,0).x)/viewport.x));
     vec3 rgb=textureLod(smoke,(uv-.5)/1.03+.5,lod).rgb;
     if(brightness>0.) {
@@ -32,6 +37,7 @@ const lens = (() => {
     return rgb;
   }
 
+  ${sceneEffectsGLSL}
   float depthOf(vec2 p,vec2 halfSize,float r) {
     vec2 q=abs(p)-halfSize+r;
     return r-length(max(q,0.))-min(max(q.x,q.y),0.);
@@ -44,12 +50,15 @@ const lens = (() => {
   }
   float skin(vec2 p) {
     if(dock<.5) return depthOf(p,box.zw,radius);
+    // As the island opens, smoothly flatten its capsule into a rounded panel.
+    float capsule=1.-smoothstep(0.,26.,box.w-radius);
+    if(capsule<=0.) return depthOf(p,box.zw,radius);
     float r=box.w;
     vec2 center=vec2(box.z-r-.5*(split.x+split.y),r);
     float middle=depthOf(p-vec2((split.x-split.y)*.5,0.),center,r);
     float left=r-length(p+vec2(box.z-r,0.));
     float right=r-length(p-vec2(box.z-r,0.));
-    return join(join(left,middle,23.),right,23.);
+    return mix(depthOf(p,box.zw,radius),join(join(left,middle,23.),right,23.),capsule);
   }
   vec2 gradientOf(float d) {
     vec2 v=vec2(-dFdx(d),dFdy(d));
@@ -58,8 +67,26 @@ const lens = (() => {
 
   void main() {
     vec2 pos=vec2(gl_FragCoord.x,resolution.y-gl_FragCoord.y)*viewport/resolution;
+    if(passKind==1) {
+      result=vec4(processScene(pos),1.);
+      return;
+    }
     vec2 local=pos-box.xy;
     float depth=skin(local);
+    vec2 offset=local/box.zw;
+    float bevel=min(radius,30.);
+    if(satellite.w>0.) {
+      // Blend signed distances before taking derivatives so the neck has
+      // continuous normals and refraction, even as it pinches apart.
+      vec2 q=pos-satellite.xy;
+      float other=depthOf(q,satellite.zw,satellite.w);
+      float gap=satellite.x-satellite.z-box.x-box.z;
+      float softness=mix(.1,30.,1.-smoothstep(7.,17.,gap));
+      float weight=smoothstep(-softness,softness,other-depth);
+      offset=mix(offset,q/satellite.zw,weight);
+      bevel=mix(bevel,satellite.w,weight);
+      depth=join(depth,other,softness);
+    }
     vec2 outward=gradientOf(depth);
     float gripD=depthOf(pos-grip.xy,grip.zw,grip.w);
     float tabD=depthOf(pos-selection.xy,selection.zw,selection.w);
@@ -68,13 +95,12 @@ const lens = (() => {
     float lensMask=smoothstep(-1.,1.,inner);
     float innerRim=lensMask*(1.-smoothstep(0.,8.,inner));
     if(depth<-.6) discard;
-    float bevel=min(radius,30.);
     float u=clamp(1.-depth/bevel,0.,1.);
     float rim=u*u*(3.-2.*u);
     vec2 delta=pos-pointer.xy;
     float influence=exp(-dot(delta,delta)/16500.)*material.w;
     vec2 drift=pointer.zw;
-    vec2 slope=outward*rim*.96 + .07*local/box.zw;
+    vec2 slope=outward*rim*.96 + .07*offset;
     slope+=influence*(delta/210.+drift*.16);
     slope+=outward*rim*influence*.14*sin(length(delta)*.055);
     vec2 wavePos=pos-tap.xy;
@@ -164,11 +190,11 @@ const lens = (() => {
     }
     document.documentElement.style.setProperty('--glass-blur',options.frost*finishes[mode][0]+'px');
     document.documentElement.style.setProperty('--glass-alpha',Math.max(.23,1-options.clarity*.007*finishes[mode][1]));
-    try {localStorage.setItem(storage,JSON.stringify(options));}
+    try {sceneStorage.setItem(storage,JSON.stringify(options));}
     catch {status.textContent='Не удалось сохранить настройки';}
   }
   let stored;
-  try {stored=JSON.parse(localStorage.getItem(storage));} catch {stored=null;}
+  try {stored=JSON.parse(sceneStorage.getItem(storage));} catch {stored=null;}
   apply(stored);
   for(const button of buttons) button.onclick=()=>{
     apply({...options,mode:button.dataset.material});
@@ -199,10 +225,10 @@ const lens = (() => {
     if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     const u={};
-    for(const name of ['finish','dock','split','grip','selection','viewport','resolution','box','pointer','tap','material','radius','fade','brightness','smoke','spectrum'])
+    for(const name of ['finish','dock','satellite','split','grip','selection','viewport','resolution','box','pointer','tap','material','radius','fade','brightness','smoke','spectrum','processed','passKind','fx','fxExtra'])
       u[name]=gl.getUniformLocation(program,name);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
-    const textures=[u.smoke,u.spectrum].map((location,i)=>{
+    const textures=[u.smoke,u.spectrum,u.processed].map((location,i)=>{
       gl.activeTexture(gl.TEXTURE0+i);
       const tex=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D,tex);
@@ -219,11 +245,24 @@ const lens = (() => {
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
       gl.generateMipmap(gl.TEXTURE_2D);
     }
-    return {gl,u,upload};
+    // Preserve the processed frame for refraction only when controls are visible.
+    let width=0,height=0;
+    function capture(w,h) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D,textures[2]);
+      if(w!==width || h!==height) {
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+        width=w; height=h;
+      }
+      gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    return {gl,u,upload,capture};
   }
   function fallback(error) {
     if(error) console.warn('Glass fallback',error);
     pipeline=null;
+    effects.available(false);
     if(document.body.classList.contains("optics")) document.body.classList.remove('optics');
     layer.hidden=true;
     status.textContent='Упрощённое стекло · CSS';
@@ -231,6 +270,7 @@ const lens = (() => {
   function init() {
     try {
       pipeline=setup();
+      effects.available(true);
       document.body.append(layer);
       layer.hidden=false;
       cached=false;
@@ -248,24 +288,29 @@ const lens = (() => {
     tap.y=event.clientY;
     tap.time=performance.now();
   },{passive:true});
-  const hud=document.getElementById('hud');
+  const docks=new Map(['hud','titlebar'].map(id=>[
+    document.getElementById(id),{left:{value:-22},right:{value:-22}}
+  ]));
+  const actions=document.getElementById('window-actions');
   const switcher=document.getElementById('switcher');
   let slider=null;
   // Exponential tracking follows the pointer without elastic overshoot.
-  const left={value:-22},right={value:-22},grip={value:0};
+  const grip={value:0};
   function follow(state,target,ms) {
     state.value+=(target-state.value)*(reduced.matches?1:1-Math.exp(-ms/66));
     return state.value;
   }
   document.addEventListener('pointerdown',e=>{
-    if(e.target.matches('input[type=range]')) slider=e.target;
+    if(e.target.matches('#settings input[type=range]')) slider=e.target;
   },true);
   function updateGeometry(gl,u,ms,element,opacity,rect) {
-    const isDock=element===hud && rect.width>=340;
+    const dock=docks.get(element);
+    const isDock=dock && (element.id==='titlebar' || rect.width>=340);
     gl.uniform1f(u.dock,isDock?1:0);
     gl.uniform4f(u.grip,-200,-200,0,0);
     gl.uniform4f(u.selection,-200,-200,0,0);
     if(isDock) {
+      const {left,right}=dock;
       const start=1-opacity;
       const pull=x=>Math.max(0,1-Math.hypot(pointer.x-x,pointer.y-rect.y-rect.height/2)/100);
       const distance=x=>reduced.matches?-22:
@@ -279,7 +324,7 @@ const lens = (() => {
     const indicator=getComputedStyle(switcher,'::before');
     if(indicator.display!=='none' && bar.top>=rect.top && bar.bottom<=rect.bottom) {
       const matrix=new DOMMatrixReadOnly(indicator.transform==='none'?undefined:indicator.transform);
-      const half=(bar.width-8)/6;
+      const half=(bar.width-8)/(2*switcher.childElementCount);
       const stretch=parseFloat(indicator.scale)||1;
       gl.uniform4f(u.selection,bar.left+4+half+matrix.m41,bar.top+bar.height/2,half*matrix.a*stretch,bar.height/2-4);
     }
@@ -295,7 +340,9 @@ const lens = (() => {
   function paint(fresh=false) {
     if(fresh) cached=false;
     const smoke=document.getElementById('smoke-scene');
-    if(!smoke || solid.matches) {
+    const post=effects.active;
+    if(!smoke) effects.available(false);
+    if(!smoke || (solid.matches && !post)) {
       if(visible) layer.hidden=true;
       if(document.body.classList.contains("optics")) document.body.classList.remove('optics');
       const label=solid.matches?'Уменьшена прозрачность':'Упрощённое стекло · CSS';
@@ -303,13 +350,13 @@ const lens = (() => {
       return;
     }
     const rects=[];
-    for(const element of surfaces) {
+    if(!solid.matches) for(const element of surfaces) {
       const css=getComputedStyle(element);
       if(css.display==='none'||css.visibility==='hidden'||Number(css.opacity)<.005) continue;
       const rect=element.getBoundingClientRect();
       if(rect.width && rect.height) rects.push([rect,Number(css.opacity),parseFloat(css.borderTopLeftRadius),element]);
     }
-    if(!rects.length) {
+    if(!rects.length && !post) {
       if(visible) layer.hidden=true;
       visible=false;
       return;
@@ -329,17 +376,20 @@ const lens = (() => {
     if(!cached) {render();return;}
     if(!visible||layer.hidden) {
       layer.hidden=false;
-      document.body.classList.add('optics');
-      status.textContent='Преломление · WebGL 2';
+
       visible=true;
     }
-    const dpr=Math.min(1.5,devicePixelRatio,1920/Math.max(innerWidth,innerHeight));
+    document.body.classList.toggle('optics',!solid.matches);
+    const label=solid.matches?'Уменьшена прозрачность':'Преломление · WebGL 2';
+    if(status.textContent!==label) status.textContent=label;
+    const limit=mobileBudget ? 1440 : 1920;
+    const dpr=Math.min(1.5,devicePixelRatio,limit/Math.max(innerWidth,innerHeight))*(mobileBudget?.scale ?? 1);
     const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
     if(layer.width!==w||layer.height!==h){layer.width=w;layer.height=h;}
     gl.viewport(0,0,w,h);
     gl.disable(gl.SCISSOR_TEST);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
     const now=performance.now();
     const ms=Math.min(100,now-last);
     const f=1-Math.exp(-ms/75);
@@ -353,6 +403,17 @@ const lens = (() => {
     gl.uniform4f(u.material,options.clarity/100,options.frost,options.bend/100,
       reduced.matches?0:options.response/100);
     gl.uniform1f(u.brightness,eq.hidden?0:appearance.current.brightness/100);
+    if(post) {
+      gl.uniform1i(u.passKind,1);
+      effects.uniforms(gl,u);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      if(!rects.length) return;
+      pipeline.capture(w,h);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.uniform1i(u.passKind,post?2:0);
+    gl.enable(gl.SCISSOR_TEST);
     const target=finishes[options.mode];
     const blend=reduced.matches?1:1-Math.exp(-ms/86);
     for(let i=0;i<4;i++) optical[i]+=(target[i]-optical[i])*blend;
@@ -360,10 +421,16 @@ const lens = (() => {
     for(const [rect,opacity,r,element] of rects) {
       updateGeometry(gl,u,ms,element,opacity,rect);
       const {x,y,width,height}=rect;
+      let right=rect.right;
+      const child=element.id==='titlebar' && actions.getBoundingClientRect();
+      if(child && child.height>1) {
+        right=Math.max(right,child.right);
+        gl.uniform4f(u.satellite,child.x+child.width/2,child.y+child.height/2,child.width/2,child.height/2);
+      } else gl.uniform4f(u.satellite,0,0,0,0);
       // The smooth union bulges beyond the DOM box by at most k/4.
-      const pad=element===hud?Math.ceil(7*dpr)+1:1;
+      const pad=docks.has(element)?Math.ceil(7*dpr)+1:1;
       gl.scissor(Math.floor(x*dpr)-pad,Math.floor(h-(y+height)*dpr)-pad,
-        Math.ceil(width*dpr)+2*pad+1,Math.ceil(height*dpr)+2*pad+1);
+        Math.ceil((right-x)*dpr)+2*pad+1,Math.ceil(height*dpr)+2*pad+1);
       gl.uniform4f(u.box,x+width/2,y+height/2,width/2,height/2);
       gl.uniform1f(u.radius,Math.min(r,width/2,height/2));
       gl.uniform1f(u.fade,opacity);

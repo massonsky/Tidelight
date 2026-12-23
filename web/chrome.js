@@ -6,11 +6,12 @@ const modes = [
   ['Градиент', '#ff9460,#ea5ccc,#665bff'],
   ['Сияние', '#97ff98,#13d2c5,#9168ff'],
   ['Закат', '#ffad3b,#ff4072,#7825be'],
-  ['Спектр', '#ff6a7d,#f6ef55,#11efb6,#5874ff']
+  ['Спектр', '#ff6a7d,#f6ef55,#11efb6,#5874ff'],
 ];
-let mode = Number(localStorage.getItem('mode')) || 0;
+modes.push(['Обложка',coverPalette.colors.join(',')]);
+let mode = Number(sceneStorage.getItem('mode') ?? (window.tidelightAndroid?COVER_MODE:0));
 if (!modes[mode]) mode = 0;
-let hue = Number(localStorage.getItem('hue')) || 0;
+let hue = Number(sceneStorage.getItem('hue')) || 0;
 let beat = 0, targetBeat = 0, armed = true;
 let noticeTimer, idleTimer;
 let colorTime = 0;
@@ -25,10 +26,16 @@ function advanceColor(dt,step) {
   const smoothing = 10 ** (2*tuning.smooth-1);
   const tau = Math.max(motion.matches ? .38 : 0, .065*smoothing);
   beat += (targetBeat-beat)*(1-Math.exp(-dt/tau));
+  if(coverActive() && coverPalette.advance(dt,tuning.smooth,hue)) {
+    const gradient='linear-gradient(125deg,'+coverPalette.colors.join(',')+')';
+    byId('swatch').style.background=gradient;
+    palette.children[COVER_MODE].firstChild.style.background=gradient;
+  }
   colorTime += step / Math.sqrt(smoothing);
 }
+function coverActive() { return mode===COVER_MODE; }
 function colorState() {
-  return [mode,hue + [0,beat,colorTime*.135,.025,-.49,colorTime*.05][mode]];
+  return [mode,hue + [0,beat,colorTime*.135,.025,-.49,colorTime*.05,0][mode]];
 }
 function announce(text) {
   notice.textContent = text;
@@ -41,13 +48,17 @@ function closePalette() {
   byId('colors').setAttribute('aria-expanded','false');
 }
 function chooseMode(index, feedback=true) {
+  if (!modes[index]) return;
+  const changed=coverActive() !== (index===COVER_MODE);
   mode = index;
-  localStorage.setItem('mode',mode);
+  window.syncTray?.();
+  if(changed) document.dispatchEvent(new Event('covermode'));
+  sceneStorage.setItem('mode',mode);
   byId('mode').textContent = modes[mode][0];
-  byId('swatch').style.background = 'linear-gradient(125deg,'+modes[mode][1]+')';
+  byId('swatch').style.background = 'linear-gradient(125deg,'+(coverActive()?coverPalette.colors.join(','):modes[mode][1])+')';
   [...palette.children].forEach((button,i)=>button.setAttribute('aria-pressed',i===index));
   closePalette();
-  if (feedback) announce(modes[index][0]+(mode===1 && !selected ? ' · M — подключить звук' : ''));
+  if (feedback) announce(modes[index][0]+(mode===1 && !selected ? (touchApp?' · Подключите звук':' · M — подключить звук') : ''));
   render();
 }
 modes.forEach(([name, gradient],i)=>{
@@ -70,12 +81,82 @@ byId('sound').onclick = togglePanel;
 byId('min').onclick = ()=>appWindow?.minimize();
 byId('max').onclick = ()=>appWindow?.toggleMaximize();
 byId('quit').onclick = ()=>appWindow?.close();
-byId('drag').onmousedown = e=>{
-  if (e.button !== 0) return;
-  if (e.detail === 2) appWindow?.toggleMaximize();
-  else appWindow?.startDragging();
-};
 let fullscreen = false;
+const island=byId('titlebar');
+const hoverDelay=300, foldDelay=350;
+let hoverTimer, foldTimer, hoverOrigin=null, dragAnchor=null;
+function cancelHover() {
+  clearTimeout(hoverTimer);
+  hoverOrigin=null;
+}
+function foldIsland() {
+  clearTimeout(foldTimer);
+  cancelHover();
+  island.classList.remove('expanded');
+}
+function hoverIsland(e) {
+  if(e.buttons || e.pointerType==='touch' || island.classList.contains('expanded')) return;
+  // Native window moves can replay pointer events on release. Wait for
+  // movement relative to the window, not a change in screen coordinates.
+  if(dragAnchor && Math.hypot(e.clientX-dragAnchor.x,e.clientY-dragAnchor.y)<12) return;
+  dragAnchor=null;
+  // Allow small involuntary movements, but not a slow pass across the island.
+  if(hoverOrigin && Math.hypot(e.clientX-hoverOrigin.x,e.clientY-hoverOrigin.y)<12) return;
+  cancelHover();
+  hoverOrigin={x:e.clientX,y:e.clientY};
+  hoverTimer=setTimeout(()=>{
+    hoverOrigin=null;
+    if(island.matches(':hover') && !panel.open && !settings.open) island.classList.add('expanded');
+  },hoverDelay);
+}
+island.addEventListener('pointerenter',e=>{
+  clearTimeout(foldTimer);
+  hoverIsland(e);
+});
+island.addEventListener('pointermove',hoverIsland);
+island.addEventListener('pointerleave',()=>{
+  cancelHover();
+  if(island.classList.contains('expanded')) foldTimer=setTimeout(foldIsland,foldDelay);
+});
+island.addEventListener('pointercancel',foldIsland);
+window.addEventListener('pointerdown',cancelHover,true);
+function dragWindow(e) {
+  dragAnchor={x:e.clientX,y:e.clientY};
+  foldIsland();
+  appWindow.startDragging();
+}
+let dragOrigin=null, moved=false;
+function cancelDrag() { dragOrigin=null; }
+window.addEventListener('mousedown',e=>{
+  moved=false;
+  dragAnchor=null;
+  cancelDrag();
+  if(!appWindow || fullscreen || e.button!==0 || settings.open || panel.open) return;
+  if(e.target.closest('#window-actions,#transport')) return;
+  if(e.target.closest('#titlebar') && !e.target.closest('#track-chip')) {
+    if(e.detail===2) appWindow.toggleMaximize();
+    else dragWindow(e);
+    return;
+  }
+  // Keep track clicks and canvas double-clicks until a real drag begins.
+  if(e.target.closest('#track-chip,canvas')) dragOrigin={x:e.clientX,y:e.clientY};
+});
+window.addEventListener('mousemove',e=>{
+  if(!dragOrigin) return;
+  if(!(e.buttons&1) || fullscreen) return cancelDrag();
+  if(Math.hypot(e.clientX-dragOrigin.x,e.clientY-dragOrigin.y)<5) return;
+  cancelDrag();
+  moved=true;
+  dragWindow(e);
+});
+for(const event of ['mouseup','blur','pointercancel']) window.addEventListener(event,cancelDrag);
+window.addEventListener('click',e=>{
+  if(moved && e.detail && e.target.closest('#track-chip')) {
+    e.stopPropagation();
+    e.preventDefault();
+    byId('track-chip').blur();
+  }
+},true);
 function setChrome(full) {
   fullscreen = full;
   concealHud();
@@ -95,12 +176,19 @@ async function toggleFullscreen() {
 }
 byId('full').onclick = toggleFullscreen;
 window.addEventListener('dblclick',e=>{
-  if (e.target.matches('canvas')) toggleFullscreen();
+  if (!moved && e.target.matches('canvas')) {
+    if(touchApp) togglePause();
+    else toggleFullscreen();
+  }
 });
 document.addEventListener('fullscreenchange',()=>setChrome(!!document.fullscreenElement));
+let chromeRevision=0;
 async function syncChrome() {
   if (appWindow) {
-    const full = await appWindow.isFullscreen();
+    const revision=++chromeRevision;
+    const [full,maximized]=await Promise.all([appWindow.isFullscreen(),appWindow.isMaximized()]);
+    if (revision!==chromeRevision) return;
+    document.body.classList.toggle('maximized',maximized);
     if (fullscreen !== full) setChrome(full);
   }
 }
@@ -120,6 +208,8 @@ function toggleHelp() {
 }
 function togglePause() {
   paused=!paused;
+  window.syncTray?.();
+  if(wallpaperActive) sceneStorage.setItem('tidelight.wallpaper.paused',paused?'1':'0');
   const button=byId('pause');
   button.querySelector('path').setAttribute('d',paused?'M7 4l12 8-12 8Z':'M8 5v14M16 5v14');
   const label=paused?'Продолжить':'Пауза';
@@ -131,6 +221,7 @@ byId('pause').onclick=togglePause;
 byId('eq-next').onclick=()=>equalizer.next();
 keys.onclick=toggleHelp;
 function concealHud() {
+  foldIsland();
   clearTimeout(idleTimer);
   document.body.classList.add('idle');
   hideHelp();
@@ -142,14 +233,18 @@ function leaveWindow() {
   notice.classList.remove('visible');
 }
 function revealHud(event) {
+  if(dragAnchor && event?.type==='pointermove' && !event.buttons &&
+    !island.contains(event.target)) dragAnchor=null;
   document.body.classList.remove('idle','away');
   clearTimeout(idleTimer);
   const overControl = event?.target instanceof Element &&
     event.target.closest('#hud,#titlebar,#palette,#help');
   if (!overControl && !settings.open && !panel.open) idleTimer=setTimeout(concealHud,help.classList.contains('visible') ? 6500 : 2600);
 }
-document.documentElement.addEventListener('pointerleave',leaveWindow);
-window.addEventListener('blur',leaveWindow);
+if(!touchApp) {
+  document.documentElement.addEventListener('pointerleave',leaveWindow);
+  window.addEventListener('blur',leaveWindow);
+}
 window.addEventListener('pointermove',revealHud,{passive:true});
 window.addEventListener('pointerdown',revealHud,{passive:true});
 window.addEventListener('keydown',e=>{
@@ -166,6 +261,7 @@ window.addEventListener('keydown',e=>{
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.matches('input[type=text]')) return;
   if (e.code==='KeyS') return toggleSettings();
+  if (e.code==='KeyF' && !panel.open) return effects.toggle();
   if (e.key==='F11') {
     if (settings.open) settings.close();
     e.preventDefault();
@@ -181,7 +277,8 @@ window.addEventListener('keydown',e=>{
   if (e.code==='KeyH') toggleHelp();
   if (e.code==='KeyE') equalizer.next();
   if (e.code==='KeyC') chooseMode((mode+1)%modes.length);
-  if (/^Digit[1-6]$/.test(e.code)) chooseMode(Number(e.code.slice(-1))-1);
+  if (/^Digit[1-7]$/.test(e.code)) chooseMode(Number(e.code.slice(-1))-1);
+  if (e.target.matches('#transport input')) return;
   if (e.key==='ArrowRight'||e.key==='ArrowLeft') {
     e.preventDefault();
     shiftHue(e.key==='ArrowRight'?1:-1);
@@ -190,5 +287,5 @@ window.addEventListener('keydown',e=>{
 });
 chooseMode(mode,false);
 syncChrome();
-if (invoke) choose('');
+
 resume();

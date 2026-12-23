@@ -15,7 +15,7 @@ function applyControl(input) {
 }
 function saveTuning() {
   try {
-    localStorage.setItem(storageKey,JSON.stringify(Object.fromEntries(
+    sceneStorage.setItem(storageKey,JSON.stringify(Object.fromEntries(
       controls.map(input=>[input.id,input.valueAsNumber])
     )));
     document.querySelector('#saved').textContent = 'Сохранено';
@@ -24,7 +24,7 @@ function saveTuning() {
   }
 }
 let stored;
-try { stored = JSON.parse(localStorage.getItem(storageKey)); } catch { stored = null; }
+try { stored = JSON.parse(sceneStorage.getItem(storageKey)); } catch { stored = null; }
 for (const input of controls) {
   const value = stored?.[input.id];
   if (Number.isFinite(value)) input.value = value;

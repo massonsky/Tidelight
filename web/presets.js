@@ -19,17 +19,17 @@ const picker = byId('preset'), colorPicker = byId('preset-color');
 const nameField = byId('preset-name'), saved = byId('saved');
 let custom = [];
 try {
-  const data = JSON.parse(localStorage.getItem(presetKey));
+  const data = JSON.parse(sceneStorage.getItem(presetKey));
   if (Array.isArray(data)) custom = data.filter(item =>
     typeof item?.name === 'string' && Number.isInteger(item.mode) && modes[item.mode] &&
-    Number.isFinite(item.hue) && controls.every(input=>Number.isFinite(item[input.id]))).map(item=>({overlay:0,appearance:appearance.defaults,glass:lens.options,...item}));
+    Number.isFinite(item.hue) && controls.every(input=>Number.isFinite(item[input.id]))).map(item=>({overlay:0,appearance:appearance.defaults,glass:lens.options,effects:effects.defaults,...item}));
 } catch { saved.textContent='Не удалось прочитать пресеты'; }
-let activeName = localStorage.getItem(selectionKey) || '';
+let activeName = sceneStorage.getItem(selectionKey) || '';
 function currentPreset() {
   return [...genres,...custom].find(item=>item.name===activeName);
 }
 function snapshot(name) {
-  return {name,mode,hue,overlay:equalizer.style,appearance:appearance.current,glass:lens.options,...Object.fromEntries(controls.map(input=>[input.id,input.valueAsNumber]))};
+  return {name,mode,hue,overlay:equalizer.style,appearance:appearance.current,glass:lens.options,effects:effects.options,...Object.fromEntries(controls.map(input=>[input.id,input.valueAsNumber]))};
 }
 function rebuildPicker() {
   const manual = new Option('Свои настройки','');
@@ -44,6 +44,7 @@ function rebuildPicker() {
   }
 }
 function refreshPreset() {
+  window.syncTray?.();
   const item = currentPreset();
   const modified = item && Object.entries(snapshot(item.name)).some(([key,value])=>
     item[key]!==undefined && JSON.stringify(item[key])!==JSON.stringify(value));
@@ -58,7 +59,7 @@ function refreshPreset() {
 }
 function shiftHue(direction) {
   hue = ((Math.round(hue*12)+direction+12)%12)/12;
-  localStorage.setItem('hue',hue);
+  sceneStorage.setItem('hue',hue);
   refreshPreset();
   render();
 }
@@ -71,7 +72,7 @@ function finishEditing() {
 function selectPreset(name) {
   finishEditing();
   activeName = name;
-  localStorage.setItem(selectionKey,name);
+  sceneStorage.setItem(selectionKey,name);
   const item = currentPreset();
   if (item) {
     for (const input of controls) {
@@ -80,18 +81,19 @@ function selectPreset(name) {
     }
     saveTuning();
     hue = item.hue;
-    localStorage.setItem('hue',hue);
+    sceneStorage.setItem('hue',hue);
     if (item.glass) lens.apply(item.glass);
+    if (item.effects) effects.apply(item.effects);
     if (item.appearance) appearance.apply(item.appearance);
     if (item.overlay!==undefined) equalizer.set(item.overlay);
     chooseMode(item.mode,false);
-    if (mode===1 && !selected) saved.textContent='M — подключить звук';
+    if (mode===1 && !selected) saved.textContent=touchApp?'Подключите звук':'M — подключить звук';
   }
   refreshPreset();
 }
 function persist(items,name,feedback) {
   try {
-    localStorage.setItem(presetKey,JSON.stringify(items));
+    sceneStorage.setItem(presetKey,JSON.stringify(items));
   } catch {
     saved.textContent='Не удалось сохранить пресеты';
     return;
@@ -142,6 +144,7 @@ byId('keep').onclick = byId('cancel').onclick = finishEditing;
 settings.addEventListener('close',finishEditing);
 byId('reset').addEventListener('click',()=>{
   appearance.apply(appearance.defaults);
+  effects.apply(effects.defaults);
   selectPreset('');
   render();
 });

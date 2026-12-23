@@ -1,0 +1,17 @@
+[package]
+name = "ytdlp-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "Runtime-independent yt-dlp bridge for single-track metadata and audio"
+
+[dependencies]
+async-channel = "2.5"
+process-wrap = { version = "11.1", default-features = false, features = ["std", "process-group", "job-object", "creation-flags"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

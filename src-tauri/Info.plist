@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
+<key>NSAppleEventsUsageDescription</key>
+<string>Tidelight reads the current track from Music and Spotify to display its title, artwork and playback position.</string>
 <key>NSAudioCaptureUsageDescription</key>
 <string>Tidelight analyzes playback locally to animate light in sync with music.</string>
 </dict></plist>

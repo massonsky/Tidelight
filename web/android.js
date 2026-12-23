@@ -1,0 +1,93 @@
+// Android only starts capture in response to a user gesture. Never persist
+// a projection token or resume capture on the next launch.
+function androidCaptureStopped(reason) {
+  selected='';
+  captureError='';
+  levels.fill(0);
+  equalizer.clear();
+  bars.forEach(bar=>bar.style.height='0%');
+  updateWave();
+  byId('sound').classList.remove('active');
+  ambient.setAttribute('aria-pressed','true');
+  system.setAttribute('aria-pressed','false');
+  message.textContent=reason;
+  if(reason && !panel.open) announce(reason);
+}
+
+function setupAndroidAudio() {
+  document.body.classList.add('android','full');
+  byId('source-hint').textContent='Android запросит разрешение на захват. Tidelight анализирует только звук приложений, без микрофона и записи экрана. Некоторые плееры запрещают захват.';
+  system.textContent='Звук устройства';
+  let waiting=false;
+  async function choose(source) {
+    if(waiting || source===selected) return;
+    waiting=ambient.disabled=system.disabled=true;
+    message.textContent=source?'Подтвердите доступ в Android…':'Останавливаем захват…';
+    try {
+      await invoke('select_source',{source});
+      if(!source) return androidCaptureStopped('');
+      selected=source;
+      message.textContent='Ожидание звука…';
+      ambient.setAttribute('aria-pressed','false');
+      system.setAttribute('aria-pressed','true');
+      byId('sound').classList.add('active');
+      updateWave();
+    } catch(error) {
+      androidCaptureStopped(String(error));
+    } finally {
+      waiting=ambient.disabled=system.disabled=false;
+      revealHud();
+    }
+  }
+  ambient.onclick=()=>choose('');
+  system.onclick=()=>choose('system');
+  androidCaptureStopped('');
+  revealHud();
+  window.androidBack=()=>{
+    const choices=byId('choices');
+    if(!choices.hidden) {
+      document.querySelector('.combo[aria-expanded=true]')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    } else if(settings.open) dismiss(settings);
+    else if(panel.open) dismiss(panel);
+    else if(!palette.hidden) closePalette();
+    else return false;
+    return true;
+  };
+}
+
+// Session access is independent of the user's audio capture choice.
+async function readAndroidSession(previous) {
+  const knownArt=previous?.artId || '';
+  try {
+    const {access,track}=await invoke('media_sessions',{knownArt});
+    if(!access || !track) return {access,track:null};
+    if(knownArt && track.artId===knownArt && !track.art) track.art=previous.art;
+    return {access,track};
+  } catch(error) {
+    return {access:false,track:null,error:String(error)};
+  }
+}
+
+function androidSessionStatus({access,track,error}) {
+  byId('media-permission').hidden=!!track;
+  byId('media-access').hidden=access;
+  byId('media-status').textContent=error || (access
+    ? 'Включите музыку в плеере, чтобы увидеть трек и обложку.'
+    : 'Для управления плеером разрешите Tidelight доступ к уведомлениям. Приложение использует только медиасессии и не читает сообщения.');
+}
+
+function setupAndroidMedia(scan) {
+  island.hidden=true;
+  byId('timeline').after(byId('transport'));
+  byId('media-access').onclick=async()=>{
+    try {await invoke('media_access');}
+    catch(error) {byId('media-status').textContent=String(error);}
+  };
+  // Return from Android's special access settings or another player.
+  document.addEventListener('visibilitychange',scan);
+  window.addEventListener('focus',scan);
+  scan();
+  setInterval(()=>{
+    if(byId('media-access').hidden) scan();
+  },1100);
+}

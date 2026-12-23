@@ -1,0 +1,12 @@
+{
+  "productName":"Tidelight",
+  "version":"0.1.0",
+  "identifier":"app.tidelight.mobile",
+  "build":{"frontendDist":"../../../web"},
+  "app":{
+    "withGlobalTauri":true,
+    "windows":[{"title":"Tidelight"}],
+    "security":{"csp":"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"}
+  },
+  "bundle":{"icon":["../../../src-tauri/icons/icon.png"],"android":{"minSdkVersion":29}}
+}

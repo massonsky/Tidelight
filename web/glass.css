@@ -12,7 +12,7 @@
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
   :root {--surface:rgb(12 20 31 / var(--glass-alpha,.47))}
 }
-#titlebar,#hud,#palette,#help,#settings,#panel,#notice {
+#titlebar,#window-actions,#hud,#palette,#help,#settings,#panel,#notice {
   background:linear-gradient(145deg,#ffffff22,transparent 38%,#ffffff08 78%,#ffffff17),var(--surface);
   -webkit-backdrop-filter:blur(var(--glass-blur,27px)) saturate(155%) brightness(.79);
   backdrop-filter:blur(var(--glass-blur,27px)) saturate(155%) brightness(.79);
@@ -26,7 +26,6 @@
   border-radius:40px; width:max-content; padding:6px; gap:2px;
   transition:opacity .19s ease,translate .35s var(--flow),visibility 0s;
 }
-#titlebar {inset:14px 14px auto auto;height:32px;padding-left:15px}
 #drag {cursor:grab;padding-right:10px}
 #drag svg {fill:white}
 #titlebar button,#hud button {border-radius:30px;font-weight:550}
@@ -53,7 +52,8 @@
 }
 :is(.idle,.away,body:has(dialog[open])) #hud {translate:0 14px}
 :is(.idle,.away,body:has(dialog[open])) #titlebar {translate:0 -10px}
-body.full #titlebar {display:none}
+body.full #window-actions {display:none}
+body.full #drag {cursor:default}
 .idle canvas {cursor:none}
 #help,#palette,#notice {
   inset:auto 0 var(--hud-bottom); margin:auto; width:max-content;
@@ -97,7 +97,7 @@ body:has(#help.visible) #notice,body:has(#palette:not([hidden])) #notice {opacit
   border-radius:25px;background-color:#ffffff14;border-color:#ffffff28;
   box-shadow:inset 0 1px 0 #ffffff15;color:white;
 }
-#settings .color-row button,#settings #done,#panel button,#settings button:not(#create,#reset,#restore,#done,#smoke-tab,#eq-tab) {
+#settings .color-row button,#settings #done,#panel button,#settings button:not(#create,#reset,#restore,#done,#smoke-tab,#eq-tab,#glass-tab,#fx-tab) {
   background-color:#ffffff1a;color:white;border-radius:23px;box-shadow:var(--chip)
 }
 #settings #create,#settings #editor button[type=submit],#panel button[aria-pressed=true] {
@@ -130,11 +130,11 @@ body:has(#help.visible) #notice,body:has(#palette:not([hidden])) #notice {opacit
 @media(hover:hover) and (pointer:fine) {
   #hud button:hover,#settings select:hover,#panel select:hover,#settings #done:hover {background-color:#ffffff31}
 }
-@media(max-width:795px) {
+@media(max-width:870px) {
   #hud kbd {display:none}
   #hud #colors {min-width:0}
 }
-@media(max-width:620px) {
+@media(max-width:675px) {
   #hud button>span:not(#swatch) {display:none}
   #hud button {width:42px;justify-content:center;padding:0}
   #help {grid-template-columns:1fr auto;gap:9px 14px;font-size:13px}
@@ -144,7 +144,7 @@ body:has(#help.visible) #notice,body:has(#palette:not([hidden])) #notice {opacit
   #settings #smoke-page {align-content:start}
   #settings .preset-head label {width:auto}
 }
-@media(max-width:394px) {
+@media(max-width:420px) {
   #hud button,#hud #pause,#hud #keys {width:38px;height:38px}
   #hud .divider {display:none}
 }
@@ -156,7 +156,7 @@ body:has(#help.visible) #notice,body:has(#palette:not([hidden])) #notice {opacit
   #hud,#titlebar,#help {transition:opacity .15s ease!important;translate:none!important;transform:none!important}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
-  #titlebar,#hud,#palette,#help,#settings,#panel,#notice {background:#122732}
+  #titlebar,#window-actions,#hud,#palette,#help,#settings,#panel,#notice {background:#122732}
 }
 /* Local highlights on the convex edge follow the pointer. */
 :is(#titlebar,#hud,#palette,#help,#settings,#panel)::before {
@@ -186,9 +186,11 @@ body:has(#help.visible) #notice,body:has(#palette:not([hidden])) #notice {opacit
     transition:opacity .14s ease,translate .24s var(--flow);
   }
   #titlebar button[data-tip]::after {bottom:auto;top:calc(100% + 14px);right:0}
+  #titlebar #playback button[data-tip]::after {right:auto;top:calc(100% + 56px)}
+  #titlebar #app-mute::after {left:0;right:auto}
   #titlebar #max::after {right:-28px}
   #hud #pause::after {left:0}
-  #hud :is(#full,#keys)::after {right:0}
+  #hud :is(#wallpaper,#full,#keys)::after {right:0}
   #titlebar button[data-tip]:hover::after,
   body:not(:has(#help.visible,#notice.visible,#palette:not([hidden]))) #hud button[data-tip]:hover::after {
     opacity:1;translate:none;transition-delay:.55s;
@@ -220,7 +222,8 @@ body.optics :is(#titlebar,#hud,#palette,#help,#settings,#panel)::before {display
     transition:opacity .18s ease,scale .38s var(--flow),translate .38s var(--flow),visibility 0s;
   }
   #hud {transform-origin:bottom center}
-  :is(.idle,.away,body:has(dialog[open])) #hud {scale:.98 .94}
+  #titlebar {transform-origin:top center}
+  :is(.idle,.away,body:has(dialog[open])) :is(#titlebar,#hud) {scale:.98 .94}
   #hud button:enabled:active {background-color:#ffffff3a}
   #settings input[type=range]::-webkit-slider-thumb {transition:transform .32s var(--flow),box-shadow .18s ease}
   #settings input[type=range]:active::-webkit-slider-thumb {
@@ -235,7 +238,9 @@ body.optics :is(#titlebar,#hud,#palette,#help,#settings,#panel)::before {display
 }
 
 /* The shader owns the contour. Keep the DOM as a text and control layer. */
-body.optics #hud {background:none;box-shadow:none;border-color:transparent}
+body.optics :is(#hud,#titlebar,#window-actions) {
+  background:none;box-shadow:none;border-color:transparent;backdrop-filter:none;-webkit-backdrop-filter:none
+}
 body.optics #hud .divider {visibility:hidden}
 #settings,#panel,#palette {transform-origin:center}
 #materials {
@@ -316,3 +321,217 @@ body.optics #choices {
 #choices .highlight {background-color:#ffffff32;box-shadow:inset 0 1px 0 #ffffff31}
 #choices .group-name {font-size:12px;font-weight:600;padding:10px 12px 5px;color:#bed0dc}
 @media(prefers-reduced-motion:reduce){.combo::after{transition:none}}
+
+#fx-bar {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#settings #fx-bar button {font-size:13px;padding:8px 12px}
+#settings #fx-toggle {display:flex;align-items:center;gap:8px;background:transparent;box-shadow:none;padding-left:0}
+#fx-toggle kbd {font-size:11px;opacity:.8}
+#fx-toggle::before {
+  content:"";width:39px;height:23px;border-radius:24px;box-shadow:var(--chip);
+  background:radial-gradient(circle,#fff 8px,transparent 9px) 3px center / 17px 17px no-repeat #ffffff33;
+  transition:background-position .24s var(--flow),background-color .2s ease;
+}
+#fx-toggle[aria-checked=true]::before {background-position:19px center;background-color:#14b59d}
+#settings #fx-page {gap:10px 26px}
+#fx-warning {grid-column:1/-1;margin:0}
+@media(max-width:675px) {#switcher button svg {display:none}}
+@media(max-width:398px) {
+  #switcher button {font-size:11px;letter-spacing:-.4px}
+  #settings #fx-bar button {font-size:12px;padding:6px}
+  #fx-toggle kbd {display:none}
+}
+@media(prefers-reduced-motion:reduce) {#fx-toggle::before {transition:none}}
+
+/* The compact track follows the same visibility rules as the floating HUD. */
+body:not(.full) :is(#titlebar,#titlebar #track-chip) {cursor:grab}
+body:not(.full) :is(#drag,#track-chip):active {cursor:grabbing}
+body:not(.full) #transport {cursor:default}
+
+/* The primary island stays centered when there is room for the second capsule. */
+#titlebar {
+  inset:14px 0 auto;margin:auto;box-sizing:border-box;
+  width:var(--rest,158px);max-width:calc(100vw - 20px);height:46px;
+  padding:5px 10px;gap:0;border-radius:29px;
+  transition:right .42s var(--flow),width .42s var(--flow),height .38s var(--flow),padding .38s var(--flow),
+    border-radius .38s var(--flow),scale .38s var(--flow),opacity .18s ease,translate .38s var(--flow);
+}
+#titlebar [hidden],#panel [hidden] {display:none!important}
+#titlebar:has(#island-wave[hidden]) {--rest:130px}
+#titlebar:has(#track-chip:not([hidden])) {--rest:266px;height:52px;padding-left:7px}
+#titlebar:is(.expanded,:has(:focus-visible,input:active)) {
+  --reserve:132px;
+  width:min(var(--panel-width,var(--rest,158px)),100vw - var(--reserve) - 20px);
+  right:clamp(0px,var(--panel-width,var(--rest,158px)) + 2 * var(--reserve) + 20px - 100vw,var(--reserve));
+}
+body.full #titlebar {--reserve:0px}
+#titlebar:has(#transport:not([hidden])) {--panel-width:274px}
+#titlebar:is(.expanded,:has(:focus-visible,input:active)):has(#track-chip:not([hidden])) {
+  --panel-width:390px;height:58px;padding-left:12px;
+}
+#titlebar:is(.expanded,:has(:focus-visible,input:active)):has(#transport:not([hidden])) {
+  --extra:84px;height:calc(58px + var(--extra));padding-bottom:calc(5px + var(--extra));border-radius:27px;
+}
+#titlebar:is(.expanded,:has(:focus-visible,input:active)):has(#transport:not([hidden]) #island-time:not([hidden])) {
+  --extra:110px;
+}
+#titlebar:is(.expanded,:has(:focus-visible,input:active)):has(#transport:not([hidden]) #playback[hidden]) {
+  --extra:40px;
+}
+#titlebar #track-chip {
+  text-align:left;justify-content:flex-start;flex:1;min-width:0;
+  height:38px;padding:0;gap:11px;letter-spacing:.05px;
+}
+#track-chip .art {
+  display:grid;place-items:center;flex:none;width:36px;height:36px;overflow:hidden;
+  border-radius:11px;background:linear-gradient(135deg,#ffffff35,#ffffff10);
+  box-shadow:var(--chip);transition:border-radius .32s var(--flow);
+}
+#track-chip .art>* {grid-area:1/1}
+#track-chip img {width:36px;height:36px;object-fit:cover}
+#track-chip .track-label {min-width:0}
+#track-chip :is(b,small),#track-text>* {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#track-chip small {margin-top:2px;color:#e1f3f7d9;font-size:12px;font-weight:450}
+#drag {justify-content:center;padding:0;min-width:0;white-space:nowrap}
+#drag b {display:block}
+#track-chip:not([hidden]) ~ #drag {flex:0 0 46px}
+#track-chip:not([hidden]) ~ #drag :is(svg,b) {display:none}
+#island-wave {display:flex;align-items:center;gap:3px;height:23px;margin:0 3px}
+#island-wave span {width:3px;height:4px;border-radius:4px;background-image:linear-gradient(to right,var(--ink));background-size:500% 100%;transition:height .12s ease}
+#island-wave span:nth-child(2) {background-position:25%}
+#island-wave span:nth-child(3) {background-position:50%}
+#island-wave span:nth-child(4) {background-position:75%}
+#island-wave span:nth-child(5) {background-position:100%}
+#island-wave span:nth-child(even) {height:10px}
+#island-wave span:nth-child(3) {height:16px}
+/* The shader samples this moving box to draw the neck and its release. */
+#window-actions {
+  position:absolute;top:-1px;left:calc(100% + 18px);box-sizing:border-box;
+  width:114px;height:46px;border-radius:24px;
+  display:flex;align-items:center;justify-content:center;
+  pointer-events:none;transform-origin:left center;translate:-72px 0;scale:0;
+  transition:translate .46s cubic-bezier(.48,0,.32,1),scale .38s ease-in;
+}
+#window-actions button {
+  flex:none;opacity:0;transition:opacity .11s ease;
+}
+#titlebar:is(.expanded,:has(:focus-visible,input:active)) #window-actions {
+  translate:0 0;scale:1;pointer-events:auto;
+  transition:translate .58s cubic-bezier(.28,.48,.18,1),scale .43s var(--flow);
+}
+#titlebar:is(.expanded,:has(:focus-visible,input:active)) #window-actions button {opacity:1;transition-delay:.22s}
+/* Leave the visible gap transparent but traversable in either direction. */
+body:not(.full) #titlebar:is(.expanded,:has(:focus-visible,input:active))::after {
+  content:"";position:absolute;z-index:-1;top:-1px;left:100%;width:var(--reserve);height:48px;
+}
+#transport {
+  position:absolute;inset:auto 19px 10px;
+  opacity:0;transform:translateY(-8px);pointer-events:none;
+  transition:opacity .09s ease,transform .29s var(--flow);
+}
+#titlebar:is(.expanded,:has(:focus-visible,input:active)) #transport {
+  opacity:1;transform:none;transition-delay:.12s;pointer-events:auto;
+}
+#island-time {
+  display:flex;align-items:center;gap:10px;height:26px;
+  font-size:11px;font-variant-numeric:tabular-nums;color:#ffffffd9;
+}
+:is(#scrub,#app-volume) {
+  appearance:none;flex:1;min-width:0;height:24px;margin:0;cursor:pointer;
+  background:linear-gradient(to right,white var(--fill),#ffffff42 var(--fill)) center / 100% 4px no-repeat;
+}
+:is(#scrub,#app-volume)::-webkit-slider-thumb {
+  appearance:none;width:10px;height:10px;border-radius:50%;background:white;box-shadow:0 1px 5px #0006;
+}
+:is(#scrub,#app-volume):disabled {cursor:default}
+:is(#scrub,#app-volume):disabled::-webkit-slider-thumb {opacity:0}
+#volume-row {display:flex;gap:10px;align-items:center;height:34px}
+#volume-row #app-mute {width:36px;height:34px;padding:0;flex:none}
+#app-mute svg {width:21px;height:21px}
+#volume-row #volume-help {font-size:12px;width:100%;height:32px;padding:0 5px;background:#ffffff16}
+#volume-row #volume-help:hover {background:#ffffff30}
+#app-mute[aria-pressed=true] {background:#ffffff24;color:white}
+#volume-row:has([aria-pressed=true]) input {opacity:.5}
+#app-volume {border-radius:6px;height:34px;background-size:100% 5px}
+#app-volume::-webkit-slider-thumb {width:13px;height:13px}
+#volume-value {font-size:12px;text-align:right;font-variant-numeric:tabular-nums;width:38px}
+#playback {height:44px;display:flex;align-items:center;justify-content:center;gap:18px}
+#playback button {width:40px;height:40px;padding:0}
+#playback svg {width:21px;height:21px;fill:currentColor;stroke-width:2}
+#playback #play-track {background:#ffffffef;color:#0c1720;box-shadow:var(--chip)}
+#playback button:disabled {opacity:.36;cursor:default}
+@media(prefers-reduced-motion:no-preference){
+  #playback button,:is(#scrub,#app-volume)::-webkit-slider-thumb {transition:transform .22s var(--flow)}
+  #playback button:enabled:hover {transform:scale(1.08)}
+  #playback button:enabled:active {transform:scale(.91)}
+  :is(#scrub,#app-volume):enabled:is(:active,:hover)::-webkit-slider-thumb {transform:scale(1.4)}
+}
+@media(max-width:360px){
+  body:not(.full) #titlebar:is(.expanded,:has(:focus-visible,input:active)) #track-chip:not([hidden]) ~ #drag {flex-basis:24px}
+  body:not(.full) #titlebar:is(.expanded,:has(:focus-visible,input:active)) #island-wave {gap:1px}
+}
+@media(prefers-reduced-motion:reduce){
+  #titlebar #window-actions,#titlebar #window-actions button,#titlebar #transport,#island-wave span {transition:none!important}
+}
+#panel #source-modes button {flex:1;padding:10px 3px;font-size:13px}
+#panel #source-hint,#panel #lookup-note {margin-top:5px;color:#d7e9ee;font-size:12px}
+#now-playing {margin-top:15px;padding-top:16px;border-top:1px solid #ffffff29}
+#track-main {display:grid;grid-template-columns:86px minmax(0,1fr);align-items:center;gap:16px}
+#cover {position:relative;display:grid;place-items:center;aspect-ratio:1;border-radius:18px;overflow:hidden;background:#ffffff14;box-shadow:var(--chip)}
+#cover img {position:absolute;width:100%;height:100%;object-fit:cover}
+#cover svg {width:32px;height:32px;stroke:white;stroke-width:1.6;fill:none;stroke-linejoin:round}
+#track-text {min-width:0;line-height:1.45}
+#panel #player-name {margin:0;color:#bcece9;font-size:12px;font-weight:550}
+#song {font-size:18px;letter-spacing:-.4px}
+#album {opacity:.78;font-size:12px}
+#timeline,#track-actions {display:flex;gap:10px;align-items:center;margin-top:15px}
+#timeline {font-variant-numeric:tabular-nums;font-size:12px}
+#seek {flex:1;min-width:0;height:4px;appearance:none;border:0;border-radius:5px;overflow:hidden}
+#seek::-webkit-progress-bar {background:#ffffff36}
+#seek::-webkit-progress-value {background:white;border-radius:5px;transition:width .35s ease}
+#panel #track-actions button {font-size:13px;padding:9px 13px}
+#track-details {margin-top:12px;font-size:13px}
+#track-details summary {cursor:pointer;padding:5px 0}
+#track-details dl {margin:6px 0;max-height:24vh;overflow:auto;overscroll-behavior:contain;user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
+#track-details dt {font-size:11px;opacity:.75;margin-bottom:3px}
+#track-details dd {margin:0 0 10px;white-space:pre-wrap}
+#lookup-setting {display:flex;align-items:center;gap:6px;margin-top:12px;cursor:pointer;font-size:12px}
+#lookup-setting input {accent-color:#61e5d4}
+
+#hud #wallpaper[aria-pressed=true] {color:#10212c;background:#ffffffeb;box-shadow:var(--chip)}
+#hud #wallpaper:disabled {opacity:.6;cursor:progress}
+@media(max-width:360px) {
+  #hud button,#hud #pause,#hud #keys {width:34px}
+  #hud {gap:1px}
+}
+body.wallpaper {clip-path:none!important;--dock-gap:clamp(66px,9vh,108px)}
+body.wallpaper::after {display:none!important}
+body.wallpaper #titlebar {top:56px}
+body.wallpaper canvas {pointer-events:none}
+body.wallpaper .desktop-hover {background:#ffffff25}
+body.islands::before,body.islands canvas {display:none!important}
+
+#welcome {
+  width:min(348px,100vw - 84px);padding:26px;border-radius:32px;
+  background:linear-gradient(145deg,#ffffff1a,transparent 65%),#061d27db;
+  box-shadow:var(--glass-shadow);text-align:center;
+  -webkit-backdrop-filter:blur(32px) saturate(145%);backdrop-filter:blur(32px) saturate(145%);
+}
+#welcome::backdrop {background:#00101745}
+#welcome svg {width:36px;height:36px;fill:#a5fff3;filter:drop-shadow(0 0 15px #75e8ff80)}
+#welcome h2 {font-size:23px;line-height:1.17;letter-spacing:-.45px;margin:12px auto;max-width:290px}
+#welcome p {font-size:14px;line-height:1.5;color:#e0f2f4;margin:0 0 18px}
+#welcome small,#settings .login-choice small {font-size:12px;font-weight:400;color:#c8e0e4}
+.login-choice:not([hidden]) {
+  display:flex;align-items:center;gap:12px;padding:13px 15px;
+  background:#ffffff10;border:1px solid #ffffff24;border-radius:18px;cursor:pointer;
+  transition:background .2s ease;
+}
+.login-choice:hover {background:#ffffff1f}
+#settings .login-choice input,#welcome .login-choice input {width:19px;height:19px;flex:none;accent-color:#78f6e0;margin:0;cursor:pointer}
+#startup-setting {margin:16px 0 0;text-align:left}
+#settings #startup-setting span {float:none;margin:0;font-size:14px}
+#settings .login-choice small {margin-top:3px}
+#welcome #login-continue {background:#adfff1;color:#092829;width:100%;border-radius:24px;margin-top:14px;padding:13px;font-weight:650}
+#welcome #login-continue:hover {background:#cefff6}
+#welcome small[hidden] {display:none}
+#welcome #welcome-error,#settings #login-error {color:#ffd6c3}

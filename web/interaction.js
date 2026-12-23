@@ -70,7 +70,7 @@ for(const el of [palette,byId('editor'),byId('confirm-delete'),byId('actions')])
     else animateUI(el,'translateY(8px) scale(.96)',250);
   }).observe(el,{attributes:true,attributeFilter:['hidden']});
 }
-const tabButtons=[byId('smoke-tab'),byId('eq-tab'),byId('glass-tab')];
+const tabButtons=[...document.querySelectorAll('#switcher button')];
 function showPage(index) {
   const target=byId(tabButtons[index].getAttribute('aria-controls'));
   if(!target.inert) return;

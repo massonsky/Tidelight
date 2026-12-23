@@ -32,8 +32,11 @@ function createFallback() {
   function draw(time, audio) {
     const [sub,bass,mid,high,air,volume,kick] = audio;
     const [mode, base] = colorState();
+    const art=coverActive() ? coverPalette.colors : null;
+    if(art) document.body.style.setProperty('--cover-wash','linear-gradient(96deg,#080a10,'+art[0]+')');
+    else document.body.style.removeProperty('--cover-wash');
     for (const [i,ctx] of [haze,silk,glints].entries()) {
-      const angle = base + (mode>=2 ? .13*Math.sin(colorTime+i+mid*2) : 0);
+      const angle = art ? 0 : base + (mode>=2 ? .13*Math.sin(colorTime+i+mid*2) : 0);
       ctx.canvas.style.setProperty('--turn',angle*360+'deg');
       ctx.canvas.style.transform = 'scale('+(1+.1*sub+.08*bass+.08*kick)+')';
       ctx.canvas.style.opacity = 1 - .08*volume + .08*air;
@@ -86,6 +89,13 @@ function createFallback() {
     fold(`M ${612+b} 1057 L 690 ${859+c} Q 839 775 ${896+a} 1008`,.31);
     wash(silk,964+a,484,232,166,'#48efef');
     wash(silk,1232,745,173,245,'#006f85');
+    if(art) [haze,silk,glints].forEach((ctx,i)=>{
+      ctx.save();
+      ctx.globalCompositeOperation='source-in';
+      ctx.fillStyle=art[i];
+      ctx.fillRect(-152,-124,1824,1488);
+      ctx.restore();
+    });
   }
 
   return draw;
