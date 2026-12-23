@@ -172,7 +172,7 @@ Run the app in a desktop session with PipeWire or PulseAudio for playback captur
 
 **Windows** — Install Visual Studio Build Tools with **Desktop development with C++**, the WebView2 Runtime and the Rust MSVC toolchain.
 
-**macOS** — Install the Xcode Command Line Tools with `xcode-select --install`. Allow system audio capture if prompted.
+**macOS 13.0 or later** — Install the Xcode Command Line Tools with `xcode-select --install`. Application capture uses ScreenCaptureKit. System output capture requires macOS 14.2 or later. Allow audio capture if prompted.
 
 Linux is the tested platform for this preview. Windows and macOS builds are unverified. Per-application capture depends on the [audio backend and OS version](https://docs.rs/capture-system-or-process-audio/1.4.2/).
 
