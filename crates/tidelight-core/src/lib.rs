@@ -53,11 +53,8 @@ impl Analyzer {
     }
     /// One complete desktop hop of little-endian IEEE 754 samples.
     pub fn update(&mut self, pcm: &[u8; HOP * 4], sensitivity: u8) -> Levels {
-        self.analyze(
-            pcm.chunks_exact(4)
-                .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap())),
-            sensitivity,
-        )
+        let (samples, _) = pcm.as_chunks::<4>();
+        self.analyze(samples.iter().copied().map(f32::from_le_bytes), sensitivity)
     }
 
     /// One complete hop from Android AudioRecord (ENCODING_PCM_FLOAT).

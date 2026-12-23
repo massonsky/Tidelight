@@ -94,7 +94,7 @@ pub(crate) fn launch<T: Send + 'static>(
         .checked_add(timeout)
         .ok_or(Error::InvalidOptions("timeout"))?;
     slots
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
             (n < limit).then_some(n + 1)
         })
         .map_err(|_| Error::Busy)?;

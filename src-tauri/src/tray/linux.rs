@@ -22,10 +22,8 @@ fn tooltip(title: &str, rgba: Option<&[u8]>) -> Variant {
     // StatusNotifierItem uses network-order ARGB, including for the tooltip.
     let mut icons = Vec::new();
     if let Some(pixels) = rgba.filter(|p| p.len() == 32 * 32 * 4) {
-        let argb: Vec<u8> = pixels
-            .chunks_exact(4)
-            .flat_map(|p| [p[3], p[0], p[1], p[2]])
-            .collect();
+        let (rgba, _) = pixels.as_chunks::<4>();
+        let argb: Vec<u8> = rgba.iter().flat_map(|&[r, g, b, a]| [a, r, g, b]).collect();
         icons.push((32i32, 32i32, argb));
     }
     let title = title
