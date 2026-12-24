@@ -25,10 +25,10 @@ if(!wallpaperView && invoke && !window.tidelightAndroid) {
     queued=true;
     queueMicrotask(sync);
   };
-  window.trayAction=action=>{
+  window.trayAction=(action,target)=>{
     const colon=action.indexOf(':');
     const kind=action.slice(0,colon),value=action.slice(colon+1);
-    if(kind==='media'||kind==='wheel') return window.trayPlayerAction(kind,value);
+    if(kind==='media'||kind==='wheel') return window.trayPlayerAction(kind,value,target);
     if(kind==='pause') togglePause();
     else if(kind==='wallpaper') byId('wallpaper').click();
     else if(kind==='refresh') refresh();

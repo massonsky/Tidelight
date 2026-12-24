@@ -20,6 +20,10 @@ pub fn sessions() -> Result<Vec<Value>, String> {
         if data.is_null() {
             return Ok(vec![]);
         }
+        // JavaScript numbers cannot distinguish adjacent 64-bit library IDs.
+        if data["persistentID"].is_number() {
+            data["persistentID"] = Value::String(data["persistentID"].to_string());
+        }
         let art = data["artworkData"]
             .take()
             .as_str()
@@ -36,7 +40,7 @@ pub fn sessions() -> Result<Vec<Value>, String> {
         let app = &data["bundleIdentifier"];
         return Ok(vec![
             json!({"controls":controls,"id":app,"app":app,"player":app,"playing":data["playing"],"title":data["title"],
-            "artist":data["artist"],"album":data["album"],"duration":data["duration"],"position":data["elapsedTimeNow"],
+            "artist":data["artist"],"album":data["album"],"duration":data["duration"],"position":data["elapsedTimeNow"],"rate":data["playbackRate"],
             "url":data["contentItemIdentifier"],"art":art,"metadata":data}),
         ]);
     }

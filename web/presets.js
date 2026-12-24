@@ -22,14 +22,14 @@ try {
   const data = JSON.parse(sceneStorage.getItem(presetKey));
   if (Array.isArray(data)) custom = data.filter(item =>
     typeof item?.name === 'string' && Number.isInteger(item.mode) && modes[item.mode] &&
-    Number.isFinite(item.hue) && controls.every(input=>Number.isFinite(item[input.id]))).map(item=>({overlay:0,appearance:appearance.defaults,glass:lens.options,effects:effects.defaults,...item}));
+    Number.isFinite(item.hue) && controls.every(input=>Number.isFinite(item[input.id]))).map(item=>({routes:{},overlay:0,appearance:appearance.defaults,glass:lens.options,effects:effects.defaults,...item}));
 } catch { saved.textContent='Не удалось прочитать пресеты'; }
 let activeName = sceneStorage.getItem(selectionKey) || '';
 function currentPreset() {
   return [...genres,...custom].find(item=>item.name===activeName);
 }
 function snapshot(name) {
-  return {name,mode,hue,overlay:equalizer.style,appearance:appearance.current,glass:lens.options,effects:effects.options,...Object.fromEntries(controls.map(input=>[input.id,input.valueAsNumber]))};
+  return {name,mode,hue,routes:modulation.routes,scene:scenes.cycle.choice,overlay:equalizer.style,appearance:appearance.current,glass:lens.options,effects:effects.options,...Object.fromEntries(controls.map(input=>[input.id,input.valueAsNumber]))};
 }
 function rebuildPicker() {
   const manual = new Option('Свои настройки','');
@@ -44,7 +44,9 @@ function rebuildPicker() {
   }
 }
 function refreshPreset() {
+  globalThis.cinemaUI?.edit();
   window.syncTray?.();
+  window.presetStudio?.sync();
   const item = currentPreset();
   const modified = item && Object.entries(snapshot(item.name)).some(([key,value])=>
     item[key]!==undefined && JSON.stringify(item[key])!==JSON.stringify(value));
@@ -73,8 +75,11 @@ function selectPreset(name) {
   finishEditing();
   activeName = name;
   sceneStorage.setItem(selectionKey,name);
-  const item = currentPreset();
+  applyPreset(currentPreset());
+}
+function applyPreset(item) {
   if (item) {
+    modulation.apply(item.routes);
     for (const input of controls) {
       input.value = item[input.id];
       applyControl(input);
@@ -82,6 +87,7 @@ function selectPreset(name) {
     saveTuning();
     hue = item.hue;
     sceneStorage.setItem('hue',hue);
+    if (item.scene!==undefined) scenes.set(item.scene);
     if (item.glass) lens.apply(item.glass);
     if (item.effects) effects.apply(item.effects);
     if (item.appearance) appearance.apply(item.appearance);
@@ -102,6 +108,9 @@ function persist(items,name,feedback) {
   rebuildPicker();
   selectPreset(name);
   saved.textContent = feedback;
+  window.presetStudio?.rebuild();
+  window.wallControls?.refresh();
+  return true;
 }
 picker.onchange = ()=>selectPreset(picker.value);
 modes.forEach(([name],i)=>colorPicker.add(new Option(name,String(i))));
@@ -143,6 +152,8 @@ byId('delete').onclick = ()=>persist(custom.filter(item=>item.name!==activeName)
 byId('keep').onclick = byId('cancel').onclick = finishEditing;
 settings.addEventListener('close',finishEditing);
 byId('reset').addEventListener('click',()=>{
+  modulation.apply({});
+  scenes.set(0);
   appearance.apply(appearance.defaults);
   effects.apply(effects.defaults);
   selectPreset('');

@@ -14,7 +14,8 @@ import kotlin.concurrent.thread
 class PlaybackService : Service() {
     companion object {
         // Read the live analyzer only while the consented service is running.
-        private var instance: PlaybackService? = null
+        internal val capture = CaptureSession()
+        @Volatile private var instance: PlaybackService? = null
         fun spectrum(): FloatArray? = instance?.wallpaperSpectrum()
     }
     private external fun wallpaperSpectrum(): FloatArray
@@ -26,6 +27,7 @@ class PlaybackService : Service() {
     private var recorder: AudioRecord? = null
     private var reader: Thread? = null
     @Volatile private var reading = false
+    private var request = 0L
     private var reason = "Захват остановлен"
 
     override fun onBind(intent: Intent?) = null
@@ -53,7 +55,13 @@ class PlaybackService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (projection != null) return START_NOT_STICKY
+        if (request != 0L) return START_NOT_STICKY
+        val id = intent?.getLongExtra("request", 0L) ?: 0L
+        if (!capture.waiting(id)) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        request = id
         try {
             showNotification()
             val data = requireNotNull(requireNotNull(intent).getParcelableExtra<Intent>("projection"))
@@ -61,9 +69,15 @@ class PlaybackService : Service() {
             val session = requireNotNull(manager.getMediaProjection(Activity.RESULT_OK, data))
             projection = session
             session.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() { stopSelf() }
+                override fun onStop() {
+                    if (projection === session) {
+                        reason = "Android остановил доступ к звуку"
+                        stopSelf()
+                    }
+                }
             }, main)
             startReader(session, intent.getIntExtra("rate", 0), intent.getIntExtra("hop", 0))
+            capture.ready(request)
         } catch (e: RuntimeException) {
             reason = "Не удалось подключить звук. Повторите попытку."
             stopSelf()
@@ -96,7 +110,7 @@ class PlaybackService : Service() {
             try {
                 while (reading) {
                     val count = input.read(hop, offset, hop.size - offset, AudioRecord.READ_BLOCKING)
-                    if (count <= 0) break
+                    if (!reading || count <= 0) break
                     offset += count
                     if (offset == hop.size) {
                         samples(hop)
@@ -106,7 +120,12 @@ class PlaybackService : Service() {
             } catch (_: IllegalStateException) {
                 // Revoking the projection can interrupt an in-flight read.
             } finally {
-                main.post { if (reading) stopSelf() }
+                main.post {
+                    if (reading) {
+                        reason = "Поток звука прерван. Подключите звук заново."
+                        stopSelf()
+                    }
+                }
             }
         }
     }
@@ -115,10 +134,15 @@ class PlaybackService : Service() {
         instance = null
         reading = false
         runCatching { recorder?.stop() }
-        reader?.join(500)
-        recorder?.release()
-        projection?.stop()
-        finished(reason)
+        runCatching { reader?.join(500) }
+        runCatching { recorder?.release() }
+        val session = projection
+        projection = null
+        runCatching { session?.stop() }
+        if (request != 0L) {
+            finished(reason)
+            capture.finish(request, reason)
+        }
         super.onDestroy()
     }
 }

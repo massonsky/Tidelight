@@ -53,15 +53,18 @@ const effects=(()=>{
     if(options.enabled || current.grain || current.liquid) clock+=dt;
     const weight=1-Math.exp(-dt/.075);
     for(const {id} of sliders) {
-      const target=options.enabled?options[id]:0;
+      const target=options.enabled?modulation.value(id,options[id]):0;
       const delta=target-current[id];
       current[id]=Math.abs(delta)<.12 ? target : current[id]+delta*weight;
     }
   }
   function uniforms(gl,u) {
     const {liquid,soften,bloom,grain,prism,vignette}=current;
+    const t=wallLayout?.frame(innerWidth,innerHeight);
+    if(t) gl.uniform4f(u.fxTile,t.x/t.width,t.y/t.height,t.w/t.width,t.h/t.height);
+    else gl.uniform4f(u.fxTile,0,0,1,1);
     gl.uniform4f(u.fx,liquid/100,soften,bloom/100,grain/100);
-    gl.uniform4f(u.fxExtra,prism/100,vignette/100,clock,motion.matches?0:flow[6]*tuning.pulse);
+    gl.uniform4f(u.fxExtra,prism/100,vignette/100,wallLayout?.clock?elapsed:clock,motion.matches?0:flow[6]*modulation.factor('pulse',tuning.pulse));
   }
   return {apply,toggle,available,advance,uniforms,defaults,get options(){return options;},
     get active(){
@@ -73,19 +76,25 @@ const effects=(()=>{
 
 // Reuse the two mip chains of the glass renderer. All distances are CSS pixels.
 const sceneEffectsGLSL=`
-  uniform vec4 fx, fxExtra;
+  uniform vec4 fx, fxExtra, fxTile;
   vec3 processScene(vec2 pos) {
     vec2 uv=pos/viewport;
-    vec2 center=uv-.5;
+    vec2 center=fxTile.xy+uv*fxTile.zw-.5;
+    // A displacement cannot sample the neighboring display. Ease it to
+    // zero on interior edges instead of mirroring a second copy there.
+    vec2 a=mix(vec2(1.),smoothstep(vec2(0.),vec2(.1),uv),step(vec2(.0001),fxTile.xy));
+    vec2 b=mix(vec2(1.),smoothstep(vec2(0.),vec2(.1),1.-uv),step(fxTile.xy+fxTile.zw,vec2(.9999)));
+    float edge=a.x*a.y*b.x*b.y;
     float size=min(viewport.x,viewport.y);
     float t=fxExtra.z;
     float beat=fxExtra.w;
-    vec2 p=(pos-.5*viewport)/size;
+    vec2 world=viewport/fxTile.zw;
+    vec2 p=center*world/min(world.x,world.y);
     if(fx.x>0.) {
       vec2 flow=sin(p.yx*9.+vec2(.71,-.63)*t+sin(p*6.-t*.53));
       flow+=.38*cos(p*17.+flow.yx*2.1+t*.9);
       flow+=.18*sin(p.yx*28.+flow*2.-t*.54);
-      pos+=flow*fx.x*size*(.057+.018*beat);
+      pos+=flow*edge*fx.x*size*(.057+.018*beat);
     }
     // Mirror the boundaries to prevent streaks when a ripple crosses an edge.
     pos=viewport-abs(mod(pos,2.*viewport)-viewport);
@@ -97,7 +106,7 @@ const sceneEffectsGLSL=`
                 +scene(pos+d.yx,blur)+scene(pos-d.yx,blur))/6.;
     }
     if(fxExtra.x>0.) {
-      vec2 offset=(center+vec2(.13,.025))*size*.037*fxExtra.x*(1.+.45*beat);
+      vec2 offset=(center+vec2(.13,.025))*size*.037*edge*fxExtra.x*(1.+.45*beat);
       rgb.r=scene(pos+offset,blur).r;
       rgb.b=scene(pos-offset,blur).b;
     }

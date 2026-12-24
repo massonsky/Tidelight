@@ -108,7 +108,7 @@ body:has(#help.visible) #notice,body:has(#palette:not([hidden])) #notice {opacit
   min-height:0;display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   align-content:center;gap:14px 26px;
 }
-#settings .page .color-row {grid-column:1/-1; margin:0}
+#settings #smoke-page .eq-row,#settings .page .color-row {grid-column:1/-1; margin:0}
 #settings .page .eq-row,#settings .page > label,#settings #appearance > label {margin:0}
 #settings #appearance {display:contents}
 #settings #stops {grid-column:1/-1;gap:6px;margin:0}
@@ -454,6 +454,13 @@ body:not(.full) #titlebar:is(.expanded,:has(:focus-visible,input:active))::after
 #app-volume {border-radius:6px;height:34px;background-size:100% 5px}
 #app-volume::-webkit-slider-thumb {width:13px;height:13px}
 #volume-value {font-size:12px;text-align:right;font-variant-numeric:tabular-nums;width:38px}
+#volume-value[data-source]:not([data-source=""]) {
+  flex:0 0 105px;line-height:16px;white-space:nowrap;
+}
+#volume-value[data-source]:not([data-source=""])::before {content:attr(data-source) " ";font-weight:550}
+#volume-value[data-detail]:not([data-detail=""])::after {
+  display:block;content:attr(data-detail);font-size:11px;line-height:14px;color:#ffffffcf;
+}
 #playback {height:44px;display:flex;align-items:center;justify-content:center;gap:18px}
 #playback button {width:40px;height:40px;padding:0}
 #playback svg {width:21px;height:21px;fill:currentColor;stroke-width:2}
@@ -535,3 +542,12 @@ body.islands::before,body.islands canvas {display:none!important}
 #welcome #login-continue:hover {background:#cefff6}
 #welcome small[hidden] {display:none}
 #welcome #welcome-error,#settings #login-error {color:#ffd6c3}
+#recognition {margin-top:14px;font-size:13px;overflow-wrap:anywhere}
+#recognition summary {cursor:pointer;padding-block:8px}
+#recognition small,#recognition label {display:block;margin:8px 0;line-height:1.4}
+#reference-name {box-sizing:border-box;width:100%;font:inherit;color:inherit;background:#ffffff14;border:1px solid #ffffff40;border-radius:14px;padding:10px}
+#reference-name::placeholder {color:#ffffffb8}
+#recognition section {display:flex;gap:8px;margin-block:10px;flex-wrap:wrap}
+#panel #recognition section button {flex:1 1 42%;min-height:40px;line-height:1.25}
+#panel #reference-library button.combo {flex-basis:100%;width:100%}
+#reference-state {font-variant-numeric:tabular-nums}

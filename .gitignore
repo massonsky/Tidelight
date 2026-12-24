@@ -4,3 +4,7 @@
 /dist/*.apk
 /dist/*.hap
 /apps/harmony/
+/.github/scripts/updater/target/
+
+/dist/*-saver.zip
+__pycache__/

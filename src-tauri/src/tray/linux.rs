@@ -148,6 +148,7 @@ pub fn install(app: &AppHandle) {
                 return Some(message.clone());
             };
             let handle = app.clone();
+            let target = super::media_target(&handle);
             let _ = app.run_on_main_thread(move || match event {
                 Action::Open(point) => {
                     // SNI coordinates can be logical, while Tauri expects physical pixels.
@@ -158,8 +159,8 @@ pub fn install(app: &AppHandle) {
                         .map(|p| [p.x as i32, p.y as i32, 0, 0]);
                     super::popup::open_at(&handle, pointer.or(point));
                 }
-                Action::Play => super::forward(&handle, "tray:media:play"),
-                Action::Wheel(delta) => super::wheel(&handle, delta),
+                Action::Play => super::dispatch(&handle, "tray:media:play", target),
+                Action::Wheel(delta) => super::wheel(&handle, delta, target),
             });
             message.new_method_reply()
         } else if iface == PROPERTIES && method == "Get" {

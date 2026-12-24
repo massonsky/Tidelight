@@ -25,7 +25,7 @@ body.android {
 .android #panel output:empty {display:none}
 .android :is(#close,#done) {width:44px;height:44px}
 .android #settings input[type=range] {height:32px;touch-action:pan-y}
-.android :is(#palette,#choices) button {min-height:44px}
+.android #palette button, .android #choices [role=option], .android button.combo {min-height:44px}
 .android #notice {text-align:center;overflow-wrap:anywhere;white-space:normal}
 .android #titlebar {top:var(--dock-gap);max-width:calc(100vw - 28px)}
 .android #titlebar #track-chip {min-height:44px}

@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::AppHandle;
 
@@ -115,13 +115,85 @@ fn install(runtime: &Path) -> Result<(), String> {
     )
 }
 
-fn publish(path: &Path, app: &AppHandle, scene: &Value, last: &mut Vec<u8>) -> Result<(), String> {
-    let data = serde_json::to_vec(&frame(app, scene)).map_err(|e| e.to_string())?;
-    if data != *last {
-        write(path, &data)?;
-        *last = data;
+#[derive(Default)]
+struct Publisher {
+    last: Vec<u8>,
+    sampled: Option<Instant>,
+    battery: bool,
+    locked: bool,
+}
+
+fn on_battery(supplies: &Path) -> bool {
+    fs::read_dir(supplies)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            fs::read_to_string(entry.path().join("type")).is_ok_and(|kind| kind.trim() == "Battery")
+                && fs::read_to_string(entry.path().join("status"))
+                    .is_ok_and(|status| status.trim() == "Discharging")
+        })
+}
+
+// Read only the existing screen locker. Never start it or change its policy.
+fn locked() -> bool {
+    gio::bus_get_sync(BusType::Session, None::<&gio::Cancellable>)
+        .and_then(|bus| {
+            bus.call_sync(
+                Some("org.freedesktop.ScreenSaver"),
+                "/ScreenSaver",
+                "org.freedesktop.ScreenSaver",
+                "GetActive",
+                None,
+                None,
+                DBusCallFlags::NO_AUTO_START,
+                150,
+                None::<&gio::Cancellable>,
+            )
+        })
+        .is_ok_and(|result| result.get::<(bool,)>() == Some((true,)))
+}
+impl Publisher {
+    fn publish(&mut self, path: &Path, app: &AppHandle, scene: &Value) -> Result<(), String> {
+        if self
+            .sampled
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(2))
+        {
+            self.sampled = Some(Instant::now());
+            self.battery = on_battery(Path::new("/sys/class/power_supply"));
+            let next = locked();
+            if self.locked && next {
+                return Ok(());
+            }
+            self.locked = next;
+        } else if self.locked {
+            return Ok(());
+        }
+        let payload = frame(
+            app,
+            serde_json::json!({
+                "scene":scene,"power":{"battery":self.battery,"locked":self.locked}
+            }),
+            false,
+        );
+        let data = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+        if data != self.last {
+            write(path, &data)?;
+            self.last = data;
+        }
+        Ok(())
     }
-    Ok(())
+    fn interval(&self, scene: &Value) -> Duration {
+        Duration::from_millis(if self.locked {
+            500
+        } else if scene["paused"] == true {
+            150
+        } else if self.battery && scene["desktop"]["eco"] != false {
+            66
+        } else {
+            33
+        })
+    }
 }
 
 pub struct Running {
@@ -188,8 +260,8 @@ pub fn start(app: &AppHandle, mut scene: Value) -> Result<Running, String> {
     let actions = runtime.join("actions.ini");
     let mut event = fs::read_to_string(&actions).unwrap_or_default();
     let state = runtime.join("state.json");
-    let mut last = Vec::new();
-    publish(&state, app, &scene, &mut last)?;
+    let mut publisher = Publisher::default();
+    publisher.publish(&state, app, &scene)?;
     write(&backup, &serde_json::to_vec(&previous).unwrap())?;
     if let Err(e) = switch(&previous, false) {
         let _ = restore_backup(&backup);
@@ -198,7 +270,7 @@ pub fn start(app: &AppHandle, mut scene: Value) -> Result<Running, String> {
     let (updates, rx) = mpsc::channel();
     let app = app.clone();
     let worker = thread::spawn(move || loop {
-        match rx.recv_timeout(Duration::from_millis(33)) {
+        match rx.recv_timeout(publisher.interval(&scene)) {
             Ok(Some(next)) => scene = next,
             Ok(None) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -217,7 +289,7 @@ pub fn start(app: &AppHandle, mut scene: Value) -> Result<Running, String> {
                 }
             }
         }
-        let _ = publish(&state, &app, &scene, &mut last);
+        let _ = publisher.publish(&state, &app, &scene);
     });
     Ok(Running {
         previous,
@@ -226,4 +298,22 @@ pub fn start(app: &AppHandle, mut scene: Value) -> Result<Running, String> {
         worker: Some(worker),
         _lock: lock,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn locked_and_battery_publish_less_often() {
+        let mut publisher = Publisher::default();
+        let mut scene = serde_json::json!({"desktop":{"eco":true}});
+        let active = publisher.interval(&scene);
+        publisher.battery = true;
+        let battery = publisher.interval(&scene);
+        assert!(battery > active);
+        scene["desktop"]["eco"] = Value::Bool(false);
+        assert_eq!(publisher.interval(&scene), active);
+        publisher.locked = true;
+        assert!(publisher.interval(&scene) > battery);
+    }
 }

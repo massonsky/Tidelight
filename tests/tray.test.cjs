@@ -50,3 +50,15 @@ test('tray coalesces changes and rechecks an already selected menu item',async()
   assert.equal(requests.length,3);
   assert.equal(requests.at(-1).groups[3][2],'1');
 });
+
+test('native tray routing preserves the original media target through dispatch',()=>{
+  const {window}=setup();
+  const received=[];
+  window.trayPlayerAction=(...args)=>received.push(args);
+  window.trayAction('media:next','42-4-1-0');
+  window.trayAction('wheel:-120','43-5-0-1');
+  window.trayAction('media:play');
+  assert.deepEqual(received,[
+    ['media','next','42-4-1-0'],['wheel','-120','43-5-0-1'],['media','play',undefined]
+  ]);
+});

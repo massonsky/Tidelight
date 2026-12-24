@@ -15,18 +15,18 @@ let hue = Number(sceneStorage.getItem('hue')) || 0;
 let beat = 0, targetBeat = 0, armed = true;
 let noticeTimer, idleTimer;
 let colorTime = 0;
-function advanceColor(dt,step) {
+function advanceColor(dt,step,pulse=levels[6]) {
   // Hysteresis keeps one kick from stepping the palette across several frames.
-  if (levels[6] < .24) armed = true;
-  if (armed && levels[6] > .44) {
+  if (pulse < .24) armed = true;
+  if (armed && pulse > .44) {
     armed = false;
     if (mode === 1) targetBeat += .153;
   }
   // Keep the color clock independent of smoke speed, including at zero.
-  const smoothing = 10 ** (2*tuning.smooth-1);
+  const smoothing = 10 ** (2*modulation.factor('smooth',tuning.smooth)-1);
   const tau = Math.max(motion.matches ? .38 : 0, .065*smoothing);
   beat += (targetBeat-beat)*(1-Math.exp(-dt/tau));
-  if(coverActive() && coverPalette.advance(dt,tuning.smooth,hue)) {
+  if(coverActive() && coverPalette.advance(dt,modulation.factor('smooth',tuning.smooth),modulation.value('hue',hue))) {
     const gradient='linear-gradient(125deg,'+coverPalette.colors.join(',')+')';
     byId('swatch').style.background=gradient;
     palette.children[COVER_MODE].firstChild.style.background=gradient;
@@ -35,7 +35,7 @@ function advanceColor(dt,step) {
 }
 function coverActive() { return mode===COVER_MODE; }
 function colorState() {
-  return [mode,hue + [0,beat,colorTime*.135,.025,-.49,colorTime*.05,0][mode]];
+  return [mode,modulation.value('hue',hue) + [0,beat,colorTime*.135,.025,-.49,colorTime*.05,0][mode]];
 }
 function announce(text) {
   notice.textContent = text;
@@ -52,6 +52,7 @@ function chooseMode(index, feedback=true) {
   const changed=coverActive() !== (index===COVER_MODE);
   mode = index;
   window.syncTray?.();
+  if (feedback) globalThis.cinemaUI?.edit();
   if(changed) document.dispatchEvent(new Event('covermode'));
   sceneStorage.setItem('mode',mode);
   byId('mode').textContent = modes[mode][0];
@@ -79,7 +80,7 @@ document.addEventListener('pointerdown',e=>{
 });
 byId('sound').onclick = togglePanel;
 byId('min').onclick = ()=>appWindow?.minimize();
-byId('max').onclick = ()=>appWindow?.toggleMaximize();
+byId('max').onclick = toggleMaximize;
 byId('quit').onclick = ()=>appWindow?.close();
 let fullscreen = false;
 const island=byId('titlebar');
@@ -134,7 +135,7 @@ window.addEventListener('mousedown',e=>{
   if(!appWindow || fullscreen || e.button!==0 || settings.open || panel.open) return;
   if(e.target.closest('#window-actions,#transport')) return;
   if(e.target.closest('#titlebar') && !e.target.closest('#track-chip')) {
-    if(e.detail===2) appWindow.toggleMaximize();
+    if(e.detail===2) toggleMaximize();
     else dragWindow(e);
     return;
   }
@@ -161,16 +162,16 @@ function setChrome(full) {
   fullscreen = full;
   concealHud();
   document.body.classList.toggle('full',full);
-  byId('full').dataset.tip = full ? 'Выйти из полного экрана (F11)' : 'Полный экран (F11)';
+  const label=full?'Выйти из полного экрана':'Полный экран';
+  byId('full').dataset.tip=label+' (F11)';
+  byId('full').setAttribute('aria-label',label);
   closePalette();
   hideHelp();
 }
 async function toggleFullscreen() {
   if (panel.open) panel.close();
   if (appWindow) {
-    const full = !await appWindow.isFullscreen();
-    await appWindow.setFullscreen(full);
-    setChrome(full);
+    await changeWindow(async()=>appWindow.setFullscreen(!await appWindow.isFullscreen()));
   } else if (document.fullscreenElement) await document.exitFullscreen();
   else await document.documentElement.requestFullscreen();
 }
@@ -181,18 +182,42 @@ window.addEventListener('dblclick',e=>{
     else toggleFullscreen();
   }
 });
-document.addEventListener('fullscreenchange',()=>setChrome(!!document.fullscreenElement));
-let chromeRevision=0;
+document.addEventListener('fullscreenchange',()=>{
+  if(!appWindow) setChrome(!!document.fullscreenElement);
+});
+let chromeRevision=0,windowChange=Promise.resolve();
+function toggleMaximize() {
+  if(appWindow) return changeWindow(()=>appWindow.toggleMaximize());
+}
+function changeWindow(operation) {
+  // Serialize double-clicks and consecutive F11 presses. A mode change can
+  // leave the viewport dimensions untouched, so always query after it.
+  windowChange=windowChange.then(async()=>{
+    ++chromeRevision;
+    try {await operation();}
+    catch {announce('Не удалось изменить режим окна');}
+    finally {await syncChrome();}
+  });
+  return windowChange;
+}
 async function syncChrome() {
-  if (appWindow) {
-    const revision=++chromeRevision;
-    const [full,maximized]=await Promise.all([appWindow.isFullscreen(),appWindow.isMaximized()]);
-    if (revision!==chromeRevision) return;
+  if(!appWindow) return;
+  const revision=++chromeRevision;
+  try {
+    const [full,maximized]=await invoke('frame_state');
+    if(revision!==chromeRevision) return;
     document.body.classList.toggle('maximized',maximized);
-    if (fullscreen !== full) setChrome(full);
+    const max=byId('max');
+    max.dataset.tip=maximized?'Восстановить окно':'Развернуть окно';
+    max.setAttribute('aria-label',max.dataset.tip);
+    if(fullscreen!==full) setChrome(full);
+  } catch(error) {
+    if(revision===chromeRevision) console.warn('Не удалось обновить границы окна',error);
   }
 }
 window.addEventListener('resize',syncChrome);
+window.addEventListener('focus',syncChrome);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) return syncChrome();});
 const keys=byId('keys');
 function hideHelp() {
   help.classList.remove('visible');
@@ -208,6 +233,7 @@ function toggleHelp() {
 }
 function togglePause() {
   paused=!paused;
+  if(window.nativeRenderer) byId('render-stats').textContent=paused?'Пауза':'Ожидание кадров…';
   window.syncTray?.();
   if(wallpaperActive) sceneStorage.setItem('tidelight.wallpaper.paused',paused?'1':'0');
   const button=byId('pause');
@@ -258,16 +284,16 @@ document.addEventListener('focusin',e=>{
   if(e.target.closest('#hud,#titlebar') && e.target.matches(':focus-visible')) revealHud(e);
 });
 window.addEventListener('keydown',e=>{
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.target.matches('input[type=text]')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key==='F11') {
+    e.preventDefault();
+    if(e.repeat) return;
+    if (settings.open) settings.close();
+    return toggleFullscreen();
+  }
+  if (e.repeat || e.target.matches('input[type=text]')) return;
   if (e.code==='KeyS') return toggleSettings();
   if (e.code==='KeyF' && !panel.open) return effects.toggle();
-  if (e.key==='F11') {
-    if (settings.open) settings.close();
-    e.preventDefault();
-    toggleFullscreen();
-    return;
-  }
   if (settings.open || panel.open) return;
   if (e.key==='Escape') {
     if (help.classList.contains('visible')) return hideHelp();
@@ -275,6 +301,14 @@ window.addEventListener('keydown',e=>{
     else if (fullscreen) toggleFullscreen();
   }
   if (e.code==='KeyH') toggleHelp();
+  if (e.code==='KeyV' && !byId('scene').disabled) {
+    globalThis.cinemaUI?.manual();
+    const step=e.shiftKey?-1:1;
+    scenes.set((scenes.cycle.choice+step+sceneNames.length)%sceneNames.length);
+    refreshPreset();
+    render();
+    announce('Сцена · '+sceneNames[scenes.cycle.choice]);
+  }
   if (e.code==='KeyE') equalizer.next();
   if (e.code==='KeyC') chooseMode((mode+1)%modes.length);
   if (/^Digit[1-7]$/.test(e.code)) chooseMode(Number(e.code.slice(-1))-1);

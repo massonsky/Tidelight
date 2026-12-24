@@ -30,6 +30,7 @@ pub async fn media_control(
     action: String,
     position: Option<f64>,
 ) -> Result<(), String> {
+    tidelight_platform::media::check_request(&action, position)?;
     tauri::async_runtime::spawn_blocking(move || platform::control(&id, &key, &action, position))
         .await
         .map_err(|_| "Не удалось управлять плеером")?

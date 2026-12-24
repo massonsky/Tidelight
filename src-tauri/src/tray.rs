@@ -10,12 +10,26 @@ mod linux;
 mod macos;
 pub mod player;
 pub mod popup;
+#[cfg(any(target_os = "macos", test))]
+mod scroll;
 #[cfg(windows)]
 mod windows;
 
-fn wheel(app: &AppHandle, delta: i32) {
+// Snapshot before dispatching to another thread. Never block a mouse hook
+// on an in-progress menu update or redirect its tick to a newer player.
+fn media_target(app: &AppHandle) -> Option<String> {
+    let player = app.try_state::<player::Player>()?;
+    let target = player.target.try_lock().ok()?;
+    target.clone()
+}
+
+fn wheel(app: &AppHandle, delta: i32, target: Option<String>) {
     if delta != 0 {
-        forward(app, &format!("tray:wheel:{}", delta.clamp(-1200, 1200)));
+        dispatch(
+            app,
+            &format!("tray:wheel:{}", delta.clamp(-1200, 1200)),
+            target,
+        );
     }
 }
 
@@ -111,11 +125,27 @@ pub fn tray_sync(
 }
 
 fn forward(app: &AppHandle, id: &str) {
-    if let (Some(action), Some(window)) = (id.strip_prefix("tray:"), app.get_webview_window("main"))
-    {
-        // Preset names and application IDs are data, including quotes and punctuation.
-        let value = serde_json::to_string(action).unwrap();
-        let _ = window.eval(format!("window.trayAction?.({value})"));
+    dispatch(app, id, media_target(app));
+}
+
+fn action_script(id: &str, target: Option<&str>) -> Option<String> {
+    let action = id.strip_prefix("tray:")?;
+    // Preset names and application IDs are data, including quotes and punctuation.
+    let value = serde_json::to_string(action).unwrap();
+    let args = if action.starts_with("media:") || action.starts_with("wheel:") {
+        format!("{value},{}", serde_json::to_string(target?).unwrap())
+    } else {
+        value
+    };
+    Some(format!("window.trayAction?.({args})"))
+}
+
+fn dispatch(app: &AppHandle, id: &str, target: Option<String>) {
+    if let (Some(script), Some(window)) = (
+        action_script(id, target.as_deref()),
+        app.get_webview_window("main"),
+    ) {
+        let _ = window.eval(script);
     }
 }
 
@@ -180,7 +210,9 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                     );
                 }
                 TrayIconEvent::Leave { .. } => popup::leave(icon.app_handle()),
-                TrayIconEvent::Click { .. } => popup::dismiss(icon.app_handle()),
+                TrayIconEvent::Click { .. } if !popup::pinned(icon.app_handle()) => {
+                    popup::dismiss(icon.app_handle())
+                }
                 _ => {}
             }
             #[cfg(windows)]
@@ -199,8 +231,9 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                         move |delta| {
                             // Keep the native callback independent of WebView latency.
                             let handle = app.clone();
+                            let target = media_target(&handle);
                             tauri::async_runtime::spawn(async move {
-                                wheel(&handle, delta);
+                                wheel(&handle, delta, target);
                             });
                         },
                     );
@@ -271,4 +304,25 @@ pub fn available(app: &AppHandle) -> bool {
     }
     #[cfg(not(target_os = "linux"))]
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::action_script;
+
+    #[test]
+    fn media_dispatch_requires_the_original_target() {
+        for action in ["media:next", "media:mute", "wheel:-120"] {
+            let id = format!("tray:{action}");
+            assert!(action_script(&id, None).is_none());
+            assert_eq!(
+                action_script(&id, Some("1-2-1-0")).unwrap(),
+                format!(r#"window.trayAction?.("{action}","1-2-1-0")"#)
+            );
+        }
+        assert_eq!(
+            action_script("tray:preset:a:b", None).unwrap(),
+            r#"window.trayAction?.("preset:a:b")"#
+        );
+    }
 }

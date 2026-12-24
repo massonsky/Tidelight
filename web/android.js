@@ -1,8 +1,11 @@
 // Android only starts capture in response to a user gesture. Never persist
 // a projection token or resume capture on the next launch.
 function androidCaptureStopped(reason) {
+  captureEpoch++;
+  globalThis.recognition?.reset();
   selected='';
   captureError='';
+  rhythm.receive(null);
   levels.fill(0);
   equalizer.clear();
   bars.forEach(bar=>bar.style.height='0%');
@@ -18,22 +21,51 @@ function setupAndroidAudio() {
   document.body.classList.add('android','full');
   byId('source-hint').textContent='Android запросит разрешение на захват. Tidelight анализирует только звук приложений, без микрофона и записи экрана. Некоторые плееры запрещают захват.';
   system.textContent='Звук устройства';
-  let waiting=false;
+  let waiting=false,checking=false,recheck=false;
+  function connected() {
+    captureEpoch++;
+    selected='system';
+    captureError='';
+    message.textContent='Ожидание звука…';
+    ambient.setAttribute('aria-pressed','false');
+    system.setAttribute('aria-pressed','true');
+    byId('sound').classList.add('active');
+    updateWave();
+  }
+  // A recreated WebView can attach to an existing consented service. Checking
+  // the service must never request permission or keep the FFT awake on pause.
+  async function syncCapture() {
+    if(waiting || checking || document.hidden) return;
+    const epoch=captureEpoch;
+    checking=true;
+    try {
+      const state=await invoke('capture_status');
+      if(epoch!==captureEpoch || waiting || document.hidden || !state) return;
+      recheck=state.starting;
+      if(state.active && !selected) connected();
+      else if(!state.active && !state.starting && selected) androidCaptureStopped('Захват остановлен');
+    } catch {
+      recheck=true;
+    } finally { checking=false; }
+  }
+  document.addEventListener('visibilitychange',syncCapture);
+  setInterval(()=>{
+    if(recheck || (selected && paused && !panel.open)) syncCapture();
+  },1200);
   async function choose(source) {
     if(waiting || source===selected) return;
+    captureEpoch++;
+    recheck=false;
     waiting=ambient.disabled=system.disabled=true;
     message.textContent=source?'Подтвердите доступ в Android…':'Останавливаем захват…';
     try {
       await invoke('select_source',{source});
       if(!source) return androidCaptureStopped('');
-      selected=source;
-      message.textContent='Ожидание звука…';
-      ambient.setAttribute('aria-pressed','false');
-      system.setAttribute('aria-pressed','true');
-      byId('sound').classList.add('active');
-      updateWave();
+      connected();
     } catch(error) {
-      androidCaptureStopped(String(error));
+      if(source) androidCaptureStopped(String(error));
+      else message.textContent=String(error);
+      recheck=true;
     } finally {
       waiting=ambient.disabled=system.disabled=false;
       revealHud();
@@ -42,6 +74,7 @@ function setupAndroidAudio() {
   ambient.onclick=()=>choose('');
   system.onclick=()=>choose('system');
   androidCaptureStopped('');
+  syncCapture();
   revealHud();
   window.androidBack=()=>{
     const choices=byId('choices');
@@ -56,13 +89,13 @@ function setupAndroidAudio() {
 }
 
 // Session access is independent of the user's audio capture choice.
-async function readAndroidSession(previous) {
+async function readAndroidSession(previous,preferred='') {
   const knownArt=previous?.artId || '';
   try {
-    const {access,track}=await invoke('media_sessions',{knownArt});
+    const {access,track,players}=await invoke('media_sessions',{knownArt,preferred});
     if(!access || !track) return {access,track:null};
     if(knownArt && track.artId===knownArt && !track.art) track.art=previous.art;
-    return {access,track};
+    return {access,track,players};
   } catch(error) {
     return {access:false,track:null,error:String(error)};
   }

@@ -51,3 +51,35 @@ test('resuming discards the hidden interval and paints immediately',()=>{
   assert.equal(app.scale,1);
   assert.equal(app.due(60001,false),false);
 });
+
+test('a hidden controller stops spectrum polling even with the audio panel open',async()=>{
+  for(const android of [false,true]) {
+    const timers=new Map(),callbacks=[];
+    let reads=0,id=0;
+    const node={open:true,querySelectorAll:()=>[]};
+    const document={hidden:false,querySelector:()=>node,querySelectorAll:()=>[],getElementById:()=>node,
+      addEventListener(name,fn){if(name==='visibilitychange')callbacks.push(fn);}};
+    const context={document,matchMedia:()=>({matches:false}),createRenderer:()=>()=>{},
+      wallpaperView:false,islandsView:false,videoView:false,mobileBudget:null,
+      requestAnimationFrame(){},cancelAnimationFrame(){},performance:{now:()=>1},
+      window:{tidelightAndroid:android,addEventListener(){},__TAURI__:{
+        window:{getCurrentWindow(){}},core:{invoke:()=>{reads++;return new Promise(()=>{});}}
+      }},
+      setInterval(fn){timers.set(++id,fn);return id;},clearInterval(key){timers.delete(key);}
+    };
+    vm.runInNewContext(require('node:fs').readFileSync('web/light.js','utf8')+
+      '\nselected="system";',context);
+    const visibility=hidden=>{document.hidden=hidden;callbacks.forEach(fn=>fn());};
+    assert.equal(timers.size,1);
+    const stale=timers.get(id);
+    visibility(true);
+    assert.equal(timers.size,0);
+    await stale();
+    assert.equal(reads,0);
+    visibility(false);
+    visibility(false);
+    assert.equal(timers.size,1);
+    timers.get(id)();
+    assert.equal(reads,1);
+  }
+});

@@ -35,3 +35,35 @@ test('system capture exposes only an unambiguous volume target',()=>{
   assert.equal(api.chooseSession([tab],[...sources,{id:'c',name:'chrome',pid:8}],'system').source,null);
   assert.equal(api.chooseSession([],sources,'b').source.pid,5);
 });
+test('localized Yandex Music audio matches its Windows media session',()=>{
+  const session={app:'ru.yandex.music',playing:true};
+  const stream={id:'music',name:'Яндекс Музыка.exe',pid:80};
+  assert.equal(api.chooseSession([session],[...sources,stream],'auto').source,stream);
+});
+test('selecting a paused player changes controls and volume without changing manual capture',()=>{
+  const list=[tab,{...music,playing:false}];
+  const result=api.chooseSession(list,sources,'a','tab',null,'album');
+  assert.equal(result.session.id,'album');
+  assert.equal(result.capture,'a');
+  assert.equal(result.source.pid,5);
+  assert.equal(api.chooseSession(list,sources,'auto','tab',null,'album').capture,'b');
+  assert.equal(api.chooseSession([tab],sources,'auto',null,null,'album').session.id,'tab');
+});
+
+test('Mac Music exposes heart only for a readable flag and checks the track before toggling',()=>{
+  const source=fs.readFileSync(require.resolve('../src-tauri/src/media/players.js'),'utf8');
+  let flag=false;
+  const track={id:()=>12,name:()=>'Track',get loved(){return ()=>flag;},set loved(v){flag=v;}};
+  const run=vm.runInNewContext(source+'\nrun',{Application:name=>({
+    running:()=>name==='Music',playerState:()=>'playing',currentTrack:track,playerPosition:()=>0
+  })});
+  const [row]=JSON.parse(run([]));
+  assert.equal(row.controls.favorite,true);
+  assert.equal(row.favorite,false);
+  assert.throws(()=>run(['Music','favorite','0','13']));
+  assert.equal(flag,false);
+  run(['Music','favorite','0','12']);
+  assert.equal(flag,true);
+  delete track.loved;
+  assert.equal(JSON.parse(run([]))[0].controls.favorite,false);
+});

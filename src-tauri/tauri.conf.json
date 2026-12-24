@@ -1,6 +1,7 @@
 {
   "productName": "Tidelight",
   "identifier": "app.tidelight.desktop",
+  "plugins": { "updater": { "pubkey": "" } },
   "build": { "frontendDist": "../web" },
   "app": {
     "withGlobalTauri": true,

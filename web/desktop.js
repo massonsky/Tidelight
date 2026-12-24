@@ -19,11 +19,15 @@ function desktopThumbnail(img) {
 function desktopState() {
   const chip=byId('track-chip'),time=byId('island-time');
   return {
+    key:popupKey(),
+    theme:globalThis.uiTheme?.snapshot,
     art:chip.hidden?'':desktopThumbnail(chip.querySelector('img')),
     title:chip.querySelector('b').textContent,artist:chip.querySelector('small').textContent,
     audio:!!selected&&!captureError,
     start:time.firstElementChild.textContent,end:time.lastElementChild.textContent,
     volume:byId('volume-value').textContent,
+    volumeSource:byId('volume-value').dataset.source,
+    volumeDetail:byId('volume-value').dataset.detail,
     play:byId('play-track').querySelector('path').getAttribute('d'),
     sound:byId('sound-waves').getAttribute('d'),
     fields:desktopFields.map(id=>{
@@ -41,7 +45,6 @@ function popupSnapshot() {
   const state=desktopState();
   if(state.fields[0][0]) state.title=state.artist='';
   state.fields=state.fields.map((row,i)=>[desktopFields[i],...row]).slice(1);
-  state.key=popupKey();
   const style=document.documentElement.style;
   state.alpha=style.getPropertyValue('--glass-alpha');
   state.blur=style.getPropertyValue('--glass-blur');
@@ -52,7 +55,10 @@ function popupSnapshot() {
 
 function desktopAction(message) {
   const [id,arg,key]=message.split(':'), value=Number(arg);
-  if(key && key!==popupKey()) return;
+  if(['app-mute','previous-track','play-track','next-track','scrub','app-volume','wheel'].includes(id)) {
+    if(!key || key!==popupKey()) return;
+    if(id==='wheel' && !Number.isFinite(value)) return;
+  }
   if(id==='open') return;
   if(id==='color') {
     if(modes[value]) chooseMode(value);
@@ -75,22 +81,35 @@ function desktopControls() {
   let last='',held=null,over=null,inside=false,boxes='';
   const ipc=window.__TAURI__?.core.invoke;
   const send=action=>ipc?ipc('desktop_action',{action}):console.log('action:'+action);
+  let displayed='',grab=null;
+  const media=(id,value='')=>{
+    const key=grab??displayed;
+    if(key) send(id+':'+value+':'+key);
+  };
   const background=byId('wallpaper');
   background.setAttribute('aria-pressed','true');
   background.dataset.tip='Вернуть прежние обои';
-  for(const id of ['sound','tune','full','wallpaper','pause','eq-next','play-track',
-    'previous-track','next-track','app-mute']) byId(id).onclick=()=>send(id);
+  for(const id of ['sound','tune','full','wallpaper','pause','eq-next']) byId(id).onclick=()=>send(id);
+  for(const id of ['play-track','previous-track','next-track','app-mute']) {
+    byId(id).onpointerdown=()=>{grab=displayed;};
+    byId(id).onclick=()=>media(id);
+  }
   byId('track-chip').onclick=byId('volume-help').onclick=()=>send('sound');
   byId('drag').onclick=()=>send('open');
   [...palette.children].forEach((button,i)=>button.onclick=()=>{send('color:'+i);closePalette();});
-  island.addEventListener('wheel',e=>send('wheel:'+Math.sign(e.deltaY)*100));
+  island.addEventListener('wheel',e=>media('wheel',Math.sign(e.deltaY)*100));
   for(const id of ['scrub','app-volume']) {
     const input=byId(id);
+    input.onpointerdown=()=>{grab=displayed;};
     input.oninput=()=>{
       paintRange(input);
-      if(id==='app-volume') send(id+':'+input.value);
+      if(id==='app-volume') media(id,input.value);
     };
-    input.onchange=()=>send(id+':'+input.value);
+    if(id==='scrub') input.onchange=()=>media(id,input.value);
+  }
+  // Native range change can follow pointerup in the same task.
+  for(const event of ['pointerup','pointercancel','blur']) {
+    window.addEventListener(event,()=>{setTimeout(()=>{grab=null;},0);});
   }
   function regions() {
     const rects=[];
@@ -132,6 +151,8 @@ function desktopControls() {
   // Plasma owns the pointer. Translate its logical coordinates to the same
   // controls used by the WebView, retaining a slider grab outside its bounds.
   window.desktopPointer=([kind,x,y,delta])=>{
+    if(kind==='move'||kind==='drag') window.wallpaperPoint?.(x/innerWidth,y/innerHeight);
+    if(kind==='leave') window.wallpaperPoint?.(.5,.5);
     if(kind==='leave') {
       held=null;inside=false;
       over?.classList.remove('desktop-hover');
@@ -157,23 +178,25 @@ function desktopControls() {
         foldTimer=setTimeout(foldIsland,foldDelay);
       }
     }
-    if(kind==='wheel'&&top) send('wheel:'+Math.sign(delta)*100);
+    if(kind==='wheel'&&top) media('wheel',Math.sign(delta)*100);
     if(kind==='down') held=hit;
     if(held?.matches('input:enabled')&&kind!=='move') {
       const r=held.getBoundingClientRect();
       held.value=Number(held.max)*Math.max(0,Math.min(1,(x-r.left)/r.width));
       held.oninput();
-      if(kind==='up') held.onchange();
+      if(kind==='up') held.onchange?.();
     } else if(kind==='up'&&hit&&held===hit) hit.click();
     if(kind==='up') held=null;
   };
   return state=>{
+    globalThis.uiTheme?.receive(state.theme);
     selected=state.audio?'desktop':'';
     byId('sound').classList.toggle('active',state.audio);
     updateWave();
     const key=JSON.stringify([state,mode,paused]);
     if(last===key||held) return;
     last=key;
+    displayed=state.key;
     const chip=byId('track-chip'),time=byId('island-time');
     const img=chip.querySelector('img');
     img.hidden=!state.art;
@@ -182,13 +205,17 @@ function desktopControls() {
     chip.querySelector('small').textContent=state.artist;
     time.firstElementChild.textContent=state.start;
     time.lastElementChild.textContent=state.end;
-    byId('volume-value').textContent=state.volume;
+    const volume=byId('volume-value');
+    volume.textContent=state.volume;
+    volume.dataset.source=state.volumeSource||'';
+    volume.dataset.detail=state.volumeDetail||'';
     byId('play-track').querySelector('path').setAttribute('d',state.play||'');
     byId('sound-waves').setAttribute('d',state.sound||'');
     desktopFields.forEach((id,i)=>{
       const el=byId(id),[hidden,disabled,value,max,tip]=state.fields[i];
       el.hidden=hidden;
       if(tip) el.dataset.tip=tip;
+      if(id==='app-volume' && tip) el.setAttribute('aria-label',tip);
       if(el.matches('button,input')) el.disabled=disabled;
       if(el.matches('input')&&!el.matches(':active')) {
         el.max=max;el.value=value;paintRange(el);

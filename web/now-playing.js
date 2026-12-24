@@ -10,27 +10,81 @@ const refresh=(()=>{
   const remember='tidelight.auto', priority='tidelight.priority', external='tidelight.lookup';
   let mode=!mobile && sceneStorage.getItem(remember)==='1'?'auto':'';
   const audioKey="tidelight.audio-source";
-  let pendingApp=null;
-  let sources=[], track=null, signature='', link='', extra=null, lookupError='';
+  let manualApp=null;
+  let sources=[], track=null, signature='', playbackKey='', link='', extra=null, lookupError='';
   let scanning=false, again=false, lastRetry=0, connecting=0, request=0;
   let sourceList='', lookupBusy=false, probed='', failedSource='';
   lookup.checked=!mobile && sceneStorage.getItem(external)==='1';
 
   const transport=byId('transport'), scrub=byId('scrub');
   const play=byId('play-track'), previous=byId('previous-track'), next=byId('next-track');
-  let busy=false, dragging=null, revision=0;
+  let busy=false, dragging=null, revision=0, sampled=0, positionTimer;
+  const sessionPicker=byId('session-picker'),favoriteTrack=byId('favorite-track');
+  let pinned='',choices='';
+  function players(list=[]) {
+    const items=list.map(s=>[s.id,[s.player||s.app||s.id,s.title].filter(Boolean).join(' · ')]);
+    if(!items.some(([id])=>id===pinned)) pinned='';
+    byId('player-row').hidden=items.length<2 && !pinned;
+    if(!items.length && !choices) return;
+    const signature=JSON.stringify(items);
+    if(choices===signature) return;
+    choices=signature;
+    sessionPicker.replaceChildren(new Option('Активный плеер · Авто',''),
+      ...items.map(([id,label])=>new Option(label,id)));
+    sessionPicker.value=pinned;
+    sessionPicker.dispatchEvent(new Event('sync'));
+  }
+  sessionPicker.onchange=()=>{
+    pinned=sessionPicker.value;
+    revision++;
+    scan();
+  };
 
   function preview() {
     paintRange(scrub);
     islandTime.firstElementChild.textContent=time(scrub.valueAsNumber);
     scrub.setAttribute('aria-valuetext',time(scrub.valueAsNumber)+' из '+time(Number(scrub.max)));
   }
+  function updatePosition() {
+    clearTimeout(positionTimer);
+    const now=performance.now();
+    const ms=sessionPosition(track,sampled,now);
+    const position=ms===null?null:ms/1000;
+    const length=track?.duration>0?track.duration:extra?.duration;
+    byId('timeline').hidden=!length && ms===null;
+    byId('position').textContent=time(position);
+    byId('duration').textContent=time(length);
+    islandTime.hidden=byId('seek').hidden=!length || ms===null;
+    if(ms===null) return;
+    byId('seek').value=length?Math.max(0,Math.min(1,position/length)):0;
+    if(!islandTime.hidden && dragging===null && !busy) {
+      scrub.disabled=!track.controls?.seek || !(track.duration>0);
+      scrub.max=String(length);
+      // The native range uses whole seconds and otherwise rounds up early.
+      scrub.value=String(Math.floor(position));
+      islandTime.lastElementChild.textContent=time(length);
+      preview();
+    }
+    if(document.hidden || !track.playing || now-sampled>=sessionHorizon) return;
+    const rate=Number.isFinite(track.rate)?track.rate:1;
+    if(!rate || (rate>0 && position>=track.duration && track.duration>0) || (rate<0 && !ms)) return;
+    // Paint at second boundaries without another IPC call or animation loop.
+    const delay=rate>0?(1000-ms%1000)/rate:(ms%1000+1)/-rate;
+    positionTimer=setTimeout(updatePosition,Math.max(16,Math.min(delay,sessionHorizon-(now-sampled))));
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden) clearTimeout(positionTimer);
+    else if(track) updatePosition();
+  });
   function drawTransport() {
     window.syncTrayPlayer?.();
     transport.hidden=!track && !appVolume.active;
     byId('playback').hidden=!track;
-    if(!track) {islandTime.hidden=true;return;}
+    if(!track) {clearTimeout(positionTimer);islandTime.hidden=true;return;}
     const controls=track.controls || {};
+    favoriteTrack.hidden=!controls.favorite;
+    favoriteTrack.setAttribute('aria-pressed',String(!!track.favorite));
+    favoriteTrack.textContent=track.favorite?'Убрать из избранного':'В избранное';
     const action=track.playing?'pause':'play';
     play.dataset.tip=track.playing?'Приостановить трек':'Воспроизвести';
     play.setAttribute('aria-label',play.dataset.tip);
@@ -39,13 +93,7 @@ const refresh=(()=>{
     play.disabled=!controls[action];
     previous.disabled=!controls.previous;
     next.disabled=!controls.next;
-    islandTime.hidden=byId('seek').hidden;
-    if(islandTime.hidden || dragging!==null) return;
-    scrub.disabled=!controls.seek || !(track.duration>0);
-    scrub.max=String(track.duration || extra?.duration);
-    scrub.value=String(track.position);
-    islandTime.lastElementChild.textContent=time(Number(scrub.max));
-    preview();
+    updatePosition();
   }
   async function control(action,position=null) {
     if(busy || !track?.controls?.[action]) return;
@@ -64,13 +112,35 @@ const refresh=(()=>{
       scan();
     }
   }
-  play.onclick=()=>control(track?.playing?'pause':'play');
-  previous.onclick=()=>control('previous');
-  next.onclick=()=>control('next');
-  scrub.onpointerdown=()=>{dragging=track?.transportKey;};
+  // A press can span a poll or a transport change. Only act on the state
+  // that was visible at pointer/key down, including the direction of toggles.
+  const transportTarget=()=>track ? JSON.stringify([track.id,track.transportKey]) : null;
+  function transportButton(button,action) {
+    let press=null;
+    const snapshot=()=>JSON.stringify([transportTarget(),action(),
+      button===favoriteTrack && !!track?.favorite]);
+    button.onpointerdown=()=>{press=snapshot();};
+    button.onkeydown=e=>{
+      if(!e.repeat && (e.key===' ' || e.key==='Enter')) press=snapshot();
+    };
+    button.onpointercancel=button.onblur=()=>{press=null;};
+    button.onclick=event=>{
+      // A validated remote click must not consume an unfinished local press.
+      if(event?.isTrusted===false) return control(action());
+      const start=press;
+      press=null;
+      if(start!==null && start!==snapshot()) return;
+      return control(action());
+    };
+  }
+  transportButton(play,()=>track?.playing?'pause':'play');
+  transportButton(previous,()=>'previous');
+  transportButton(next,()=>'next');
+  transportButton(favoriteTrack,()=>'favorite');
+  scrub.onpointerdown=()=>{dragging=transportTarget();};
   scrub.oninput=preview;
   scrub.onchange=()=>{
-    if(!busy && (dragging===null || dragging===track?.transportKey))
+    if(!busy && (dragging===null || dragging===transportTarget()))
       control('seek',scrub.valueAsNumber);
   };
   function release() {
@@ -97,7 +167,7 @@ const refresh=(()=>{
     sources=list;
     window.syncTray?.();
     const next=JSON.stringify(list);
-    if(next===sourceList || byId('apps-combo')?.getAttribute('aria-expanded')==='true') return;
+    if(next===sourceList) return;
     sourceList=next;
     const empty=new Option(list.length?'Выбрать приложение':'Нет активных приложений','');
     empty.disabled=true;
@@ -108,9 +178,12 @@ const refresh=(()=>{
   async function connect(source) {
     if(source===selected && !captureError) return;
     const generation=++connecting;
+    captureEpoch++;
+    globalThis.recognition?.reset();
     selected=source;
     captureError='';
     message.textContent='';
+    rhythm.receive(null);
     levels.fill(0);
     updateWave();
     bars.forEach(bar=>bar.style.height='0%');
@@ -128,23 +201,36 @@ const refresh=(()=>{
   const validArt=src=>/^(https:\/\/|data:image\/(jpeg|png|webp);base64,)/i.test(src);
   function artwork(src) {
     const ok=validArt(src);
-    if(coverActive()) coverPalette.load(ok ? src : '');
+    scenes.cover(ok?src:"");
+    if(!ok) window.islandUI?.art(null);
+    if(coverActive()||globalThis.uiTheme?.usesArt) coverPalette.load(ok ? src : '');
     for(const img of [byId('cover').querySelector('img'),chip.querySelector('img')]) {
       if(!ok) {img.hidden=true;img.removeAttribute('src');continue;}
       if(img.getAttribute('src')===src) continue;
       img.hidden=true;
-      img.onload=()=>img.hidden=false;
+      img.onload=()=>{
+        img.hidden=false;
+        if(img===chip.querySelector('img')) window.islandUI?.art(img);
+      };
       img.onerror=()=>img.hidden=true;
       img.src=src;
     }
   }
   function drawTrack() {
-    card.hidden=chip.hidden=!track;
-    if(mobile) island.hidden=!track;
+    globalThis.cinemaUI?.track(track,extra,playbackKey);
+    const match=globalThis.recognition?.found;
+    card.hidden=!track;
+    chip.hidden=!track&&!match;
+    if(mobile) island.hidden=chip.hidden;
+    if(!track&&match) {
+      chip.querySelector('b').textContent=match;
+      chip.querySelector('small').textContent='Локальное совпадение';
+      chip.setAttribute('aria-label',match+' · Открыть источник звука');
+    }
     note.hidden=!track || !lookup.checked || (!lookupError && !lookupBusy);
     note.textContent=lookupError || 'Запрос метаданных…';
     if(!track) {drawTransport();return;}
-    const title=track.title || extra?.track || extra?.title || 'Без названия';
+    const title=track.title || extra?.track || extra?.title || (match?'≈ '+match:'Без названия');
     const artist=text(track.artist)||extra?.artist||text(extra?.artists)||extra?.uploader||'';
     byId('player-name').textContent=track.player+(track.playing?' · Сейчас играет':' · Пауза');
     chip.setAttribute('aria-label',[title,artist || track.player,mobile?'Открыть плеер':'Открыть источник звука · M'].join(' · '));
@@ -153,13 +239,6 @@ const refresh=(()=>{
     chip.querySelector('small').textContent=artist || track.player;
     byId('album').textContent=track.album || extra?.album || '';
     artwork(track.art || extra?.thumbnail || '');
-    const length=track.duration>0?track.duration:extra?.duration;
-    const position=track.position;
-    byId('timeline').hidden=!length && !Number.isFinite(position);
-    byId('position').textContent=time(position);
-    byId('duration').textContent=time(length);
-    byId('seek').hidden=!length || !Number.isFinite(position);
-    byId('seek').value=length?Math.max(0,Math.min(1,position/length)):0;
     drawTransport();
     copy.hidden=!link;
     prefer.hidden=mode!=='auto' || !track.app;
@@ -207,15 +286,28 @@ const refresh=(()=>{
       if(version!==request) probe();
     }
   }
-  function show(session) {
+  const playback=createPlaybackTracker();
+  function show(session,received=performance.now()) {
+    sampled=sessionStamp(session,received);
+    const recording=playback(session);
+    if(recording.changed) beginTrack();
     track=session;
+    globalThis.recognition?.session(track);
+    window.lyricOverlay?.sync(track,received,recording.key);
     const next=track?JSON.stringify([track.id,track.transportKey,track.title,track.artist,track.album,track.url,track.metadata?.['mpris:trackid']]):'';
-    if(next!==signature){
+    // Tag refreshes invalidate lookup results, but only a recording change
+    // should restart the phrase clock or notify the user.
+    const playbackId=recording.key || next;
+    const switched=playbackId!==playbackKey;
+    if(switched) {
+      playbackKey=playbackId;
+      scenes.cycle.reset();
+      window.islandUI?.track(track,playbackKey);
+      if(track && !motion.matches) animateUI(chip,'translateY(5px) scale(.96)',350);
+    }
+    if(switched || next!==signature){
       request++;
       signature=next;
-      if(track && !motion.matches) {
-        animateUI(chip,'translateY(5px) scale(.96)',350);
-      }
       const spotify=/^\/org\/mpris\/MediaPlayer2\/Track\/([A-Za-z0-9]{22})$/.exec(track?.metadata?.['mpris:trackid']);
       link=publicTrackLink(track?.url) || (spotify && playerKey(track.app)==='spotify' ? publicTrackLink('spotify:track:'+spotify[1]) : '');
       extra=null;lookupError='';probed='';
@@ -235,33 +327,44 @@ const refresh=(()=>{
     scanning=true;
     try {
       if(mobile) {
-        const result=await readAndroidSession(track);
+        const result=await readAndroidSession(track,pinned);
         if(revision===start) {
           androidSessionStatus(result);
+          players(result.players);
           show(result.track);
         }
         return;
       }
       const currentMode=mode;
+      let received;
       const [appsResult,media]=await Promise.allSettled([
-        invoke('applications'),invoke('media_sessions')
+        invoke('applications'),invoke('media_sessions').then(rows=>{received=performance.now();return rows;})
       ]);
       if(mode!==currentMode || revision!==start) return;
       if(appsResult.status==='fulfilled') {
         populate(appsResult.value);
-        if(pendingApp) {
-          const found=sources.find(s=>pendingApp.app?s.app===pendingApp.app:s.name===pendingApp.name);
-          if(found) {choose(found.id);return;}
-          hint.textContent='Ожидание звука · '+pendingApp.name;
-          return;
+        if(manualApp) {
+          const {source,ambiguous}=resolveCapture(manualApp,sources);
+          const next=source?.id || 'pending';
+          if(next!==mode) {
+            mode=next;
+            if(source) manualApp=source;
+            indicate();
+            connect(source?.id || '');
+          } else if(source && captureError && Date.now()-lastRetry>=10000) {
+            lastRetry=Date.now();
+            connect(source.id);
+          }
+          if(!source) hint.textContent=(ambiguous?'Выберите процесс · ':'Ожидание звука · ')+manualApp.name;
         }
       }
       // Reading a session for the tray does not start an audio capture.
-      const {session,capture,source}=chooseSession(media.value||[],sources,mode||'system',track?.id,sceneStorage.getItem(priority));
+      if(media.status==='fulfilled') players(media.value);
+      const {session,capture,source}=chooseSession(media.value||[],sources,mode||'system',track?.id,sceneStorage.getItem(priority),pinned);
       if(!mode) {
         hint.textContent='Захват звука выключен';
         appVolume.bind(source,session);
-        show(session);
+        show(session,received);
         return;
       }
       const now=Date.now();
@@ -274,17 +377,20 @@ const refresh=(()=>{
         }
       }
       const label=sources.find(s=>s.id===selected)?.name || (selected==='system'?'Вся система':'Источник недоступен');
-      hint.textContent='Захват · '+label+(media.status==='rejected'?' · '+media.reason:!session?' · Нет данных плеера':'');
+      if(mode==='pending') {
+        if(appsResult.status==='rejected') hint.textContent='Не удалось обновить источники · '+manualApp.name;
+      } else hint.textContent='Захват · '+label+(media.status==='rejected'?' · '+media.reason:!session?' · Нет данных плеера':'');
       appVolume.bind(source,session);
-      show(session);
+      show(session,received);
     } finally {
       scanning=false;
       if(again) {again=false;scan();}
     }
   }
+  document.addEventListener('recognized',drawTrack);
   chip.onclick=togglePanel;
   document.addEventListener('covermode',()=>{
-    if(coverActive()) {
+    if(coverActive()||globalThis.uiTheme?.usesArt) {
       if(track) drawTrack();
       scan();
     } else coverPalette.load('');
@@ -316,14 +422,14 @@ const refresh=(()=>{
     player:()=>{
       const art=track?.art || extra?.thumbnail || '';
       return {
-        title:track?[chip.querySelector('b').textContent,chip.querySelector('small').textContent].filter(Boolean).join(' — '):'',
+        title:track?[chip.querySelector('b').textContent,chip.querySelector('small').textContent].filter(Boolean).join(' — '):globalThis.recognition?.found||'',
         playing:!!track?.playing,
         controls:[previous,play,next].map(button=>!!track&&!button.disabled),
         art:track&&validArt(art)?art:''
       };
     },
     choices:()=>[...fixedSources,...sources.map(s=>[s.id,s.name+(s.pid?' · '+s.pid:'')])],
-    current:()=>pendingApp?'pending':mode,
+    current:()=>mode,
     choose(id) {
       if(fixedSources.some(([key])=>key===id)||sources.some(s=>s.id===id)) choose(id);
       else scan();
@@ -333,17 +439,25 @@ const refresh=(()=>{
     let saved;
     try {saved=JSON.parse(sceneStorage.getItem(audioKey));} catch {return;}
     if(saved==='system'||saved==='auto') choose(saved);
-    else if(saved?.name) {pendingApp=saved;scan();}
+    else if(typeof saved?.name==='string' && saved.name) {
+      manualApp={name:saved.name,app:saved.app};
+      mode='pending';
+      connect('');
+      indicate();
+      scan();
+    }
   };
   function choose(source) {
-    pendingApp=null;
+    pinned=choices='';
     const app=sources.find(s=>s.id===source);
+    manualApp=app;
     // Process IDs change after sign-in. Wait for the same application
     // instead of expanding a per-app choice to system audio.
     sceneStorage.setItem(audioKey,JSON.stringify(app?{app:app.app,name:app.name}:source));
     mode=source;
     window.syncTray?.();
     failedSource='';
+    lastRetry=0;
     sceneStorage.setItem(remember,mode==='auto'?'1':'0');
     appVolume.bind(null,null);
     show(null);
@@ -364,9 +478,9 @@ const refresh=(()=>{
   system.onclick=()=>choose('system');
   auto.onclick=()=>choose('auto');
   apps.onchange=()=>choose(apps.value);
-  byId('refresh').onclick=()=>{probed='';lookupError='';if(captureError && mode && mode!=='auto') connect(mode);scan();};
+  byId('refresh').onclick=()=>{probed='';lookupError='';if(captureError && selected && mode!=='auto') connect(selected);scan();};
   indicate();
-  if(mode||coverActive()) scan();
+  if(mode||coverActive()||globalThis.uiTheme?.usesArt) scan();
   // Playback and app volume stay current while the controller is in the tray.
   setInterval(scan,1500);
   return scan;

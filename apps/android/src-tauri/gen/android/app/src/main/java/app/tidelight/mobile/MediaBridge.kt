@@ -8,6 +8,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.media.MediaMetadata
+import android.media.Rating
+import android.media.session.MediaSession
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
@@ -34,9 +36,13 @@ class MediaBridge(private val host: Context) {
     private val thread = HandlerThread("Tidelight sessions").apply { start() }
     private val worker = Handler(thread.looper)
     private var current: MediaController? = null
+    private val sessionIds = mutableMapOf<MediaSession.Token, String>()
+    private var preferred = ""
     private var sessionId = ""
     private var key = ""
     private var identity = emptyList<Any?>()
+    private var lastMediaId: String? = null
+    private var recordingId: String? = null
     private var metadata: MediaMetadata? = null
     private var art = ""
     private var artId = ""
@@ -68,9 +74,11 @@ class MediaBridge(private val host: Context) {
         if (controller?.sessionToken == current?.sessionToken) return
         current?.unregisterCallback(callback)
         current = controller
-        sessionId = UUID.randomUUID().toString()
+        sessionId = controller?.let { sessionIds[it.sessionToken] }.orEmpty()
         key = ""
         identity = emptyList()
+        lastMediaId = null
+        recordingId = null
         metadata = null
         art = ""
         artId = ""
@@ -78,10 +86,13 @@ class MediaBridge(private val host: Context) {
         controller?.registerCallback(callback, worker)
     }
 
-    private fun active(): MediaController? {
-        val sessions = manager.getActiveSessions(listener)
+    private fun active(sessions: List<MediaController> = manager.getActiveSessions(listener)): MediaController? {
+        sessionIds.keys.retainAll(sessions.map { it.sessionToken }.toSet())
+        sessions.forEach { sessionIds.getOrPut(it.sessionToken) { UUID.randomUUID().toString() } }
+        val pinned = sessions.firstOrNull { sessionIds[it.sessionToken] == preferred }
+        if (pinned == null) preferred = ""
         // Keep Android's priority order within a playback state.
-        val best = sessions.minByOrNull {
+        val best = pinned ?: sessions.minByOrNull {
             when (it.playbackState?.state) {
                 PlaybackState.STATE_PLAYING -> 0
                 PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING -> 1
@@ -125,6 +136,12 @@ class MediaBridge(private val host: Context) {
     private fun updateMetadata(controller: MediaController) {
         if (!dirty) return
         val next = controller.metadata
+        // A media ID can be a private URI. Expose only a local change token.
+        val mediaId = next?.description?.mediaId?.takeIf { it.isNotBlank() && it != "0" }
+        if (mediaId != null && mediaId != lastMediaId) {
+            recordingId = UUID.randomUUID().toString()
+            lastMediaId = mediaId
+        }
         val nextIdentity = trackIdentity(next)
         if (nextIdentity != identity) {
             identity = nextIdentity
@@ -147,7 +164,8 @@ class MediaBridge(private val host: Context) {
             "pause" to has(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE),
             "next" to has(PlaybackState.ACTION_SKIP_TO_NEXT),
             "previous" to has(PlaybackState.ACTION_SKIP_TO_PREVIOUS),
-            "seek" to has(PlaybackState.ACTION_SEEK_TO)
+            "seek" to has(PlaybackState.ACTION_SEEK_TO),
+            "favorite" to (has(PlaybackState.ACTION_SET_RATING) && current?.ratingType == Rating.RATING_HEART)
         )
     }
 
@@ -158,9 +176,10 @@ class MediaBridge(private val host: Context) {
         val state = controller.playbackState
         val playing = state?.state == PlaybackState.STATE_PLAYING
         val duration = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0 }
+        val sampled = SystemClock.elapsedRealtime()
         val position = state?.position?.takeIf { it >= 0 }?.let {
             val elapsed = if (playing && state.lastPositionUpdateTime > 0)
-                (SystemClock.elapsedRealtime() - state.lastPositionUpdateTime).coerceAtLeast(0) else 0L
+                (sampled - state.lastPositionUpdateTime).coerceAtLeast(0) else 0L
             (it + (elapsed * state.playbackSpeed).toLong()).coerceIn(0L, duration ?: Long.MAX_VALUE)
         }
         val pkg = controller.packageName
@@ -168,14 +187,17 @@ class MediaBridge(private val host: Context) {
             host.packageManager.getApplicationInfo(pkg, 0).loadLabel(host.packageManager).toString()
         }.getOrDefault(pkg)
         return mapOf(
+            "recordingId" to recordingId?.takeIf { info?.mediaId == lastMediaId },
             "id" to sessionId, "transportKey" to key, "app" to pkg, "player" to name,
             "title" to (meta?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: info?.title?.toString() ?: name),
             "artist" to (meta?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: info?.subtitle?.toString()),
             "album" to meta?.getString(MediaMetadata.METADATA_KEY_ALBUM),
             "url" to info?.mediaUri?.toString()?.takeIf { it.startsWith("https://") },
-            "playing" to playing, "controls" to controls(state),
+            "favorite" to (meta?.getRating(MediaMetadata.METADATA_KEY_USER_RATING)?.hasHeart() == true),
+            "playing" to playing, "rate" to state?.playbackSpeed?.toDouble(), "controls" to controls(state),
             "duration" to duration?.div(1000.0), "position" to position?.div(1000.0),
             "artId" to artId, "art" to art.takeIf { it.isNotEmpty() && artId != knownArt },
+            "positionAgeMs" to (SystemClock.elapsedRealtime() - sampled),
             "metadata" to mapOf("Приложение" to pkg, "Жанр" to meta?.getString(MediaMetadata.METADATA_KEY_GENRE))
         )
     }
@@ -199,8 +221,15 @@ class MediaBridge(private val host: Context) {
                     invoke.resolveObject(mapOf("access" to false))
                 } else {
                     val known = invoke.getArgs().optString("knownArt")
-                    val song = active()?.let { track(it, known) }
-                    invoke.resolveObject(mapOf("access" to true, "track" to song))
+                    preferred = invoke.getArgs().optString("preferred")
+                    val sessions = manager.getActiveSessions(listener)
+                    val selected = active(sessions)
+                    val players = sessions.map {
+                        mapOf("id" to sessionIds[it.sessionToken], "player" to it.packageName,
+                            "title" to it.metadata?.description?.title?.toString())
+                    }
+                    val song = selected?.let { track(it, known) }
+                    invoke.resolveObject(mapOf("access" to true, "track" to song, "players" to players))
                 }
             } catch (e: Exception) {
                 select(null)
@@ -227,6 +256,11 @@ class MediaBridge(private val host: Context) {
                     "play" -> transport.play()
                     "pause" -> transport.pause()
                     "next" -> transport.skipToNext()
+                    "favorite" -> {
+                        val heart = controller.metadata?.getRating(MediaMetadata.METADATA_KEY_USER_RATING)
+                        transport.setRating(Rating.newHeartRating(heart?.hasHeart() != true))
+                        dirty = true
+                    }
                     "previous" -> transport.skipToPrevious()
                     "seek" -> {
                         val end = requireNotNull(metadata).getLong(MediaMetadata.METADATA_KEY_DURATION)

@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -25,9 +26,29 @@ import org.json.JSONObject
 
 class LiveWallpaper : WallpaperService() {
     companion object {
-        private const val PREFS = "wallpaper"
-        private const val SCENE = "scene"
+        internal const val PREFS = "wallpaper"
+        internal const val SCENE = "scene"
         private const val PAGE = "https://appassets.androidplatform.net/assets/index.html#android-wallpaper"
+
+        @SuppressLint("SetJavaScriptEnabled")
+        internal fun loadScene(view: WebView, onReady: () -> Unit) {
+            val loader = WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(view.context.applicationContext))
+                .build()
+            view.settings.apply {
+                javaScriptEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                domStorageEnabled = false
+            }
+            view.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest) = true
+                override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse =
+                    loader.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain","UTF-8",null)
+                override fun onPageFinished(v: WebView, url: String) = onReady()
+            }
+            view.loadUrl(PAGE)
+        }
 
         fun configure(host: Activity, invoke: Invoke) {
             val args = invoke.getArgs()
@@ -67,6 +88,7 @@ class LiveWallpaper : WallpaperService() {
         private var running = false
         private var media: MediaBridge? = null
         private var lastImage: String? = null
+        private var sampling = false
         private var sentAudio = false
         private var generation = 0
         private val onChange = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -75,7 +97,7 @@ class LiveWallpaper : WallpaperService() {
 
         override fun onCreate(holder: SurfaceHolder) {
             super.onCreate(holder)
-            setTouchEventsEnabled(false)
+            setTouchEventsEnabled(true)
             prefs.registerOnSharedPreferenceChangeListener(onChange)
         }
 
@@ -83,6 +105,23 @@ class LiveWallpaper : WallpaperService() {
             super.onSurfaceChanged(holder, format, width, height)
             releaseRenderer()
             if (isVisible) start()
+        }
+
+        override fun onTouchEvent(event: MotionEvent) {
+            if (!running || !ready) return
+            val frame = surfaceHolder.surfaceFrame
+            val release = event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL
+            val x = if (release) .5f else event.x / frame.width().coerceAtLeast(1)
+            val y = if (release) .5f else event.y / frame.height().coerceAtLeast(1)
+            web?.evaluateJavascript("window.wallpaperPoint?.($x,$y)", null)
+        }
+
+        override fun onOffsetsChanged(xOffset: Float, yOffset: Float, xStep: Float, yStep: Float,
+                                      xPixels: Int, yPixels: Int) {
+            if (running && ready && xStep > 0f) {
+                web?.evaluateJavascript("window.wallpaperPoint?.($xOffset,0.5)", null)
+            }
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
@@ -106,33 +145,18 @@ class LiveWallpaper : WallpaperService() {
             presentation = dialog
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
-            val loader = WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(applicationContext))
-                .build()
             val view = WebView(dialog.context)
             web = view
             renderPower = RenderPower(view)
-            view.settings.apply {
-                javaScriptEnabled = true
-                allowFileAccess = false
-                allowContentAccess = false
-                domStorageEnabled = false
-            }
-            view.webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest) = true
-                override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse =
-                    loader.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain","UTF-8",null)
-
-                override fun onPageFinished(v: WebView, url: String) {
-                    if (v !== web || ready) return
+            dialog.setContentView(view)
+            dialog.show()
+            dialog.window?.setLayout(-1, -1)
+            loadScene(view) {
+                if (view === web && !ready) {
                     ready = true
                     if (running) resumeRenderer()
                 }
             }
-            dialog.setContentView(view)
-            dialog.show()
-            dialog.window?.setLayout(-1, -1)
-            view.loadUrl(PAGE)
         }
 
         private fun start() {
@@ -152,13 +176,19 @@ class LiveWallpaper : WallpaperService() {
             renderPower?.run()
             web?.evaluateJavascript("window.wallpaperVisible?.(true)", null)
             applyScene()
-            audio.run()
         }
 
         private fun applyScene() {
-            val scene = prefs.getString(SCENE, null) ?: return
+            val scene = prefs.getString(SCENE, null)
+            if (scene == null) {
+                setSampling(true)
+                return
+            }
+            val visual = JSONObject(scene)
+            setSampling(!visual.optBoolean("paused"))
             web?.evaluateJavascript("window.wallpaperSettings?.(JSON.parse(${JSONObject.quote(scene)}))", null)
-            val coverMode = JSONObject(scene).optInt("mode") == 6
+            // Vinyl and the automatic cycle use the cover even with a fixed palette.
+            val coverMode = visual.optInt("mode") == 6 || visual.optInt("scene") in 10..11
             if (coverMode && media == null) {
                 media = MediaBridge(applicationContext)
                 refreshCover()
@@ -181,11 +211,19 @@ class LiveWallpaper : WallpaperService() {
             }
         }
 
+        private fun setSampling(enabled: Boolean) {
+            if (sampling == enabled) return
+            sampling = enabled
+            generation++
+            main.removeCallbacks(audio)
+            if (enabled) audio.run()
+        }
+
         // At most one sample delivery in flight, with no polling at frame
         // rate when the user has not started playback capture.
         private val audio = object : Runnable {
             override fun run() {
-                if (!running) return
+                if (!running || !sampling) return
                 val frame = PlaybackService.spectrum()
                 if (frame == null && !sentAudio) {
                     main.postDelayed(this, 750)
@@ -211,7 +249,7 @@ class LiveWallpaper : WallpaperService() {
             if (!running) return
             running = false
             renderPower?.stop()
-            generation++
+            setSampling(false)
             main.removeCallbacksAndMessages(null)
             clearMedia()
             web?.evaluateJavascript("window.wallpaperVisible?.(false)", null)

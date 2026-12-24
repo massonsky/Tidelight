@@ -13,7 +13,7 @@ const lens = (() => {
   uniform vec2 viewport, resolution;
   uniform vec4 box, pointer, material, satellite;
   uniform vec3 tap;
-  uniform vec4 finish, grip, selection;
+  uniform vec4 finish, uiTint, grip, selection;
   uniform vec2 split;
   uniform float dock;
   uniform float radius, fade, brightness;
@@ -127,6 +127,7 @@ const lens = (() => {
     // Absorption grows through the middle, leaving a clear rounded lip.
     float transmission=clamp(material.x*finish.y*(.83+.17*rim),0.,1.);
     vec3 tint=mix(vec3(.026,.048,.073),environment*.26,finish.z);
+    tint=mix(tint,uiTint.rgb,uiTint.w);
     rgb=mix(tint,rgb,transmission*(1.-autoTint*.28));
     // Sample the reflected scene on the opposite side of the curved edge.
     vec3 reflection=reflect(vec3(0.,0.,-1.),normal);
@@ -225,7 +226,7 @@ const lens = (() => {
     if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     const u={};
-    for(const name of ['finish','dock','satellite','split','grip','selection','viewport','resolution','box','pointer','tap','material','radius','fade','brightness','smoke','spectrum','processed','passKind','fx','fxExtra'])
+    for(const name of ['finish','uiTint','dock','satellite','split','grip','selection','viewport','resolution','box','pointer','tap','material','radius','fade','brightness','smoke','spectrum','processed','passKind','fx','fxExtra','fxTile'])
       u[name]=gl.getUniformLocation(program,name);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
     const textures=[u.smoke,u.spectrum,u.processed].map((location,i)=>{
@@ -314,7 +315,7 @@ const lens = (() => {
       const start=1-opacity;
       const pull=x=>Math.max(0,1-Math.hypot(pointer.x-x,pointer.y-rect.y-rect.height/2)/100);
       const distance=x=>reduced.matches?-22:
-        -22+Math.max(start*38,Math.min(1,pull(x)*1.5*options.response/100)*35);
+        -22+Math.max(start*38,Math.min(1,pull(x)*1.5*modulation.value('response',options.response)/100)*35);
       const a=follow(left,distance(rect.left+30),ms);
       const b=follow(right,distance(rect.right-30),ms);
       gl.uniform2f(u.split,Math.min(13,a),Math.min(13,b));
@@ -337,7 +338,17 @@ const lens = (() => {
     if(track.width && track.top>=rect.top && track.bottom<=rect.bottom)
       gl.uniform4f(u.grip,track.left+13+ratio*(track.width-26),track.y+track.height/2,13+lift*12,8.5+lift*7);
   }
+  // Both renderers finish here. Read the scene before drawing HUD glass,
+  // while the WebGL drawing buffer still holds this frame.
+  function sampleScene(processed) {
+    window.lyricOverlay?.contrast(processed);
+    window.sampleLighting?.(processed);
+  }
   function paint(fresh=false) {
+    const processed=drawLens(fresh);
+    if(fresh && !processed) sampleScene(null);
+  }
+  function drawLens(fresh) {
     if(fresh) cached=false;
     const smoke=document.getElementById('smoke-scene');
     const post=effects.active;
@@ -350,7 +361,7 @@ const lens = (() => {
       return;
     }
     const rects=[];
-    if(!solid.matches) for(const element of surfaces) {
+    if(!solid.matches && globalThis.videoTime===undefined) for(const element of surfaces) {
       const css=getComputedStyle(element);
       if(css.display==='none'||css.visibility==='hidden'||Number(css.opacity)<.005) continue;
       const rect=element.getBoundingClientRect();
@@ -383,7 +394,7 @@ const lens = (() => {
     const label=solid.matches?'Уменьшена прозрачность':'Преломление · WebGL 2';
     if(status.textContent!==label) status.textContent=label;
     const limit=mobileBudget ? 1440 : 1920;
-    const dpr=Math.min(1.5,devicePixelRatio,limit/Math.max(innerWidth,innerHeight))*(mobileBudget?.scale ?? 1);
+    const dpr=globalThis.videoTime!==undefined?1:Math.min(1.5,devicePixelRatio,limit/Math.max(innerWidth,innerHeight))*(mobileBudget?.scale ?? 1);
     const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
     if(layer.width!==w||layer.height!==h){layer.width=w;layer.height=h;}
     gl.viewport(0,0,w,h);
@@ -400,14 +411,16 @@ const lens = (() => {
     gl.uniform2f(u.resolution,w,h);
     gl.uniform3f(u.tap,tap.x,tap.y,Math.min(1,(now-tap.time)/1000));
     gl.uniform4f(u.pointer,pointer.x,pointer.y,Math.tanh(dx/100),Math.tanh(dy/100));
-    gl.uniform4f(u.material,options.clarity/100,options.frost,options.bend/100,
-      reduced.matches?0:options.response/100);
-    gl.uniform1f(u.brightness,eq.hidden?0:appearance.current.brightness/100);
+    gl.uniform4f(u.material,modulation.value('clarity',options.clarity)/100,
+      modulation.value('frost',options.frost),modulation.value('bend',options.bend)/100,
+      reduced.matches?0:modulation.value('response',options.response)/100);
+    gl.uniform1f(u.brightness,eq.hidden?0:appearance.live.brightness/100);
     if(post) {
       gl.uniform1i(u.passKind,1);
       effects.uniforms(gl,u);
       gl.drawArrays(gl.TRIANGLES,0,3);
-      if(!rects.length) return;
+      if(fresh) sampleScene(layer);
+      if(!rects.length) return true;
       pipeline.capture(w,h);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
@@ -417,6 +430,7 @@ const lens = (() => {
     const target=finishes[options.mode];
     const blend=reduced.matches?1:1-Math.exp(-ms/86);
     for(let i=0;i<4;i++) optical[i]+=(target[i]-optical[i])*blend;
+    gl.uniform4fv(u.uiTint,globalThis.uiTheme?.tint??[0,0,0,0]);
     gl.uniform4fv(u.finish,optical);
     for(const [rect,opacity,r,element] of rects) {
       updateGeometry(gl,u,ms,element,opacity,rect);
@@ -436,17 +450,18 @@ const lens = (() => {
       gl.uniform1f(u.fade,opacity);
       gl.drawArrays(gl.TRIANGLES,0,3);
     }
+    return post;
   }
   // On pause, process only UI transients and reuse the cached textures.
   let animation=0,deadline=0;
   function wake() {
-    if (!paused || document.hidden) return;
+    if (!paused || document.hidden || window.wallpaperSuspended) return;
     deadline=performance.now()+760;
     if(!animation) animation=requestAnimationFrame(redraw);
   }
   function redraw(now) {
     animation=0;
-    if(!paused||document.hidden) return;
+    if(!paused||document.hidden||window.wallpaperSuspended) return;
     paint();
     if(now<deadline) animation=requestAnimationFrame(redraw);
   }

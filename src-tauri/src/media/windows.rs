@@ -1,5 +1,6 @@
 use super::{image, transport, MAX_COVER};
 use serde_json::{json, Value};
+use std::time::Instant;
 use windows::{
     Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
@@ -34,14 +35,20 @@ pub fn sessions() -> Result<Vec<Value>, String> {
     let sessions = manager
         .GetSessions()
         .map_err(|_| "Не удалось прочитать SMTC")?;
-    Ok(sessions
+    let rows = sessions
         .into_iter()
         .enumerate()
         .filter_map(|(index, s)| session(&s, index, current.as_ref(), true))
-        .collect())
+        .collect();
+    Ok(transport::timestamped(rows, Instant::now()))
 }
 
-fn session(s: &Session, index: usize, current: Option<&Session>, with_art: bool) -> Option<Value> {
+fn session(
+    s: &Session,
+    index: usize,
+    current: Option<&Session>,
+    with_art: bool,
+) -> Option<(Value, Instant)> {
     let state = s.GetPlaybackInfo().ok()?;
     let status = state.PlaybackStatus().ok()?;
     if status != Status::Playing && status != Status::Paused {
@@ -63,6 +70,7 @@ fn session(s: &Session, index: usize, current: Option<&Session>, with_art: bool)
         .as_ref()
         .and_then(|v| v.Position().ok())
         .map(|t| (t.Duration - start) as f64 / 1e7);
+    let rate = state.PlaybackRate().and_then(|r| r.Value()).unwrap_or(1.);
     if playing {
         if let (Some(pos), Some(updated)) =
             (&mut position, line.and_then(|v| v.LastUpdatedTime().ok()))
@@ -72,12 +80,12 @@ fn session(s: &Session, index: usize, current: Option<&Session>, with_art: bool)
                 .ok()?
                 .as_secs_f64();
             let delta = now + 11644473600. - updated.UniversalTime as f64 / 1e7;
-            let rate = state.PlaybackRate().and_then(|r| r.Value()).unwrap_or(1.);
             if (0.0..86400.).contains(&delta) {
                 *pos += delta * rate;
             }
         }
     }
+    let sampled = Instant::now();
     let controls=state.Controls().ok().map(|c|{
             let toggle=c.IsPlayPauseToggleEnabled().unwrap_or(false);
             json!({"play":toggle || c.IsPlayEnabled().unwrap_or(false),
@@ -92,16 +100,17 @@ fn session(s: &Session, index: usize, current: Option<&Session>, with_art: bool)
         .flatten()
         .map(|g| g.to_string())
         .collect();
-    Some(
+    Some((
         json!({"id":format!("{app}:{index}"),"player":app,"app":app,"preferred":current==Some(s),
-            "playing":playing,"title":props.Title().ok()?.to_string(),"artist":props.Artist().ok().map(|s|s.to_string()),
+            "playing":playing,"rate":rate,"title":props.Title().ok()?.to_string(),"artist":props.Artist().ok().map(|s|s.to_string()),
             "album":props.AlbumTitle().ok().map(|s|s.to_string()),"position":position,"duration":duration,"art":with_art.then(||cover(&props)).flatten(),"controls":controls,
             "metadata":{"subtitle":props.Subtitle().ok().map(|s|s.to_string()),"genres":genres,
             "albumArtist":props.AlbumArtist().ok().map(|s|s.to_string()),"trackNumber":props.TrackNumber().ok(),
             "albumTrackCount":props.AlbumTrackCount().ok(),"sourceAppUserModelId":app,
             "playbackType":props.PlaybackType().and_then(|v|v.Value()).ok().map(|v|v.0)}
         }),
-    )
+        sampled,
+    ))
 }
 
 pub fn control(id: &str, key: &str, action: &str, position: Option<f64>) -> Result<(), String> {
@@ -114,7 +123,7 @@ pub fn control(id: &str, key: &str, action: &str, position: Option<f64>) -> Resu
         .and_then(|m| m.GetSessions())
         .and_then(|list| list.GetAt(index))
         .map_err(|_| transport::STALE)?;
-    let row = session(&s, index as usize, None, false).ok_or(transport::STALE)?;
+    let (row, _) = session(&s, index as usize, None, false).ok_or(transport::STALE)?;
     if row["id"] != id {
         return Err(transport::STALE.into());
     }

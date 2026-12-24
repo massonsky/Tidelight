@@ -1,7 +1,7 @@
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSEvent, NSEventMask};
-use std::{cell::Cell, ptr::NonNull};
+use std::{cell::RefCell, ptr::NonNull, time::Instant};
 use tauri::{tray::TrayIcon, Wry};
 
 // A local monitor needs no global input permissions. The status button
@@ -20,20 +20,20 @@ pub fn install(icon: &TrayIcon<Wry>) {
             return;
         };
         let number = window.windowNumber();
-        let remainder = Cell::new(0.0_f64);
+        let gesture = RefCell::new(super::scroll::Gesture::default());
         let handler = RcBlock::new(move |ptr: NonNull<NSEvent>| {
             // SAFETY: AppKit lends the event to this callback until it returns.
             let event = unsafe { ptr.as_ref() };
             if event.windowNumber() == number {
                 let dy = event.scrollingDeltaY();
-                if event.hasPreciseScrollingDeltas() {
-                    let total = remainder.get() + dy;
-                    let steps = (total / 20.).trunc();
-                    remainder.set(total - steps * 20.);
-                    super::wheel(&app, steps as i32 * 120);
-                } else if dy != 0. {
-                    super::wheel(&app, dy.signum() as i32 * 120);
-                }
+                let target = super::media_target(&app);
+                let delta = gesture.borrow_mut().tick(
+                    Instant::now(),
+                    target.as_deref(),
+                    dy,
+                    event.hasPreciseScrollingDeltas(),
+                );
+                super::wheel(&app, delta, target);
             }
             ptr.as_ptr()
         });

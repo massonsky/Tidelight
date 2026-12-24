@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tidelight-platform = { path = "../../../crates/tidelight-platform" }
 tauri = { version = "2", features = [] }
 tidelight-core = { path = "../../../crates/tidelight-core" }
 jni = "0.21"

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tidelight · Пульт</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;background:#051619;color:#edfffd;font:16px/1.5 system-ui}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 80% -15%,#086866,transparent 65%)}
+main{max-width:28rem;margin:auto;padding:max(32px,env(safe-area-inset-top)) 20px 40px}
+h1{font-size:30px;letter-spacing:-1px;margin:0}h1 span{color:#8cfdec}
+p{color:#b9d9da;margin:8px 0 24px}#code{font:600 36px monospace;letter-spacing:.16em}
+section{padding:18px;background:#ffffff0a;border-radius:30px;border:1px solid #ffffff29;box-shadow:inset 0 1px 1px #ffffff1a}
+button,select{font:inherit;color:inherit;border:1px solid #ffffff2a;background:#ffffff0e;border-radius:18px;min-height:50px;padding:10px 6px;width:100%;touch-action:manipulation}
+button:active{background:#ffffff36;transform:scale(.97)}button:disabled{opacity:.5}
+button.primary{background:#96ffea;color:#0a2728;font-weight:650}
+label{display:block;color:#afd4d2;font-size:14px;margin-top:14px}
+select{display:block;margin:4px 0 0;padding:0 13px;font-size:16px;color:white;background:#163237}
+.row{display:grid;grid-template-columns:1fr 1.5fr 1fr;align-items:center;gap:8px;margin-bottom:10px}
+#stop{margin-top:16px;background:none;border:none;color:#ffd1ca}
+@media(prefers-reduced-motion:no-preference){button{transition:transform .17s,background .17s}}
+</style>
+<main>
+<h1><span>✦</span> Tidelight</h1>
+<p id="status" role="status">Управляйте музыкой и визуализацией с телефона в доверенной сети Wi-Fi.</p>
+<button id="pair" class="primary">Подключиться</button>
+<div id="code"></div>
+<section id="controls" hidden>
+<div class="row">
+<button data-act="media:previous" aria-label="Предыдущий трек">◀◀</button>
+<button data-act="media:play" class="primary" aria-label="Воспроизведение или пауза">▶ / Ⅱ</button>
+<button data-act="media:next" aria-label="Следующий трек">▶▶</button>
+</div>
+<div class="row">
+<button data-act="media:down" aria-label="Тише">−</button>
+<button data-act="media:mute">Звук</button>
+<button data-act="media:up" aria-label="Громче">+</button>
+</div>
+<button data-act="pause:">Пауза / запуск анимации</button>
+<label>Сцена<select id="scene"></select></label>
+<label>Эквалайзер<select id="overlay"></select></label>
+<label>Цвет<select id="color"></select></label>
+</section>
+<button id="stop" hidden>Отключиться</button>
+</main>
+<script>
+const get=id=>document.getElementById(id);
+const token=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
+let timer,ended=false,target=0,serial=0,failures=0,paired=false,stopping=false;
+async function request(path) {
+  if(ended || (stopping && path!=='stop') || (path.startsWith('control/') && get('controls').hidden)) return;
+  clearTimeout(timer);
+  const current=++serial;
+  if(path==='stop') {
+    stopping=true;
+    get('controls').hidden=get('pair').hidden=true;
+    get('stop').disabled=true;
+    get('code').textContent='';
+    get('status').textContent='Отключаем пульт…';
+  }
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),5000);
+  try {
+    const response=await fetch('/'+path,{method:'POST',headers:{'X-Tidelight':token},credentials:'omit',redirect:'error',signal:controller.signal});
+    const data=await response.json();
+    if(ended || current!==serial) return;
+    failures=0;
+    const waiting=data.status==='pending';
+    const ready=['ready','busy','stale'].includes(data.status);
+    paired=waiting||ready;
+    target=ready?data.target:0;
+    get('pair').hidden=true;
+    get('controls').hidden=!ready;
+    get('code').textContent=waiting?data.code:'';
+    get('stop').hidden=!waiting&&!ready;
+    get('status').textContent=waiting?'Сверьте код и разрешите подключение на компьютере.':
+      data.status==='stale'?'Трек или источник изменился. Повторите действие.':
+      data.status==='busy'?'Слишком быстро. Повторите действие.':
+      ready?'Пульт подключён':data.status==='denied'?'Подключение отклонено':'Сеанс завершён';
+    if(waiting || ready) {
+      clearTimeout(timer);
+      timer=setTimeout(()=>request('status'),waiting?900:2000);
+    } else ended=true;
+  } catch {
+    if(ended || current!==serial) return;
+    target=0;
+    get('controls').hidden=true;
+    get('code').textContent='';
+    if(stopping) {
+      get('status').textContent='Нет подтверждения. Повторите отключение или выключите пульт на компьютере.';
+      get('stop').disabled=false;
+      return;
+    }
+    // A lost response may follow a successful command. Only poll status,
+    // never replay transport, relative volume, or toggle actions.
+    const retry=paired && ++failures<=4;
+    get('status').textContent=retry?'Связь потеряна. Восстанавливаем…':'Нет связи. Проверьте сеть Wi-Fi.';
+    get('stop').hidden=!paired;
+    get('pair').hidden=retry;
+    get('pair').disabled=false;
+    if(retry) timer=setTimeout(()=>request('status'),1000*2**(failures-1));
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+get('pair').onclick=()=>{get('pair').disabled=true;failures=0;return request(paired?'status':'pair');};
+get('stop').onclick=()=>request('stop');
+for(const btn of document.querySelectorAll('[data-act]')) {
+  const action=btn.dataset.act;
+  let pressed;
+  btn.onpointerdown=()=>{pressed=target;};
+  btn.onpointercancel=btn.onblur=()=>{pressed=undefined;};
+  btn.onclick=e=>{
+    const revision=e?.detail===0?target:pressed??target;
+    pressed=undefined;
+    return request('control/'+action+(action.startsWith('media:')?'@'+revision:''));
+  };
+}
+for(const [kind,items] of Object.entries({
+  scene:['Дым','Nebula','Liquid Metal','Aurora','Singularity','Ocean','Plasma','Particles','Silk','Fractal','Vinyl','Авто · по фразам'],
+  overlay:['Выкл.','Столбцы','Зеркало','Орбита','Волна','Эхо','Сфера','Спираль','Тоннель','Тессеракт','Тор Клиффорда'],
+  color:['Океан','В такт','Градиент','Сияние','Закат','Спектр','Обложка']
+})) {
+  const picker=get(kind);
+  picker.add(new Option('Выбрать…',''));
+  items.forEach((name,i)=>picker.add(new Option(name,i)));
+  picker.onchange=()=>{
+    if(picker.value) request('control/'+kind+':'+picker.value);
+    picker.value='';
+  };
+}
+</script>
+</html>

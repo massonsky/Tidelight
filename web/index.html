@@ -39,7 +39,12 @@
 <link rel="stylesheet" href="chrome.css">
 <link rel="stylesheet" href="glass.css">
 <link rel="stylesheet" href="android.css">
+<link rel="stylesheet" href="lyrics.css">
+<link rel="stylesheet" href="island.css">
+<link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="art-theme.css">
 <body class="away">
+<div id="lyrics" hidden><div id="lyric-line"></div><div id="lyric-next"></div></div>
 <nav id="titlebar" aria-label="Управление окном">
   <button id="track-chip" hidden aria-label="Текущий трек · M">
     <span class="art"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-3v12M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M20 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg><img alt="" draggable="false" referrerpolicy="no-referrer" hidden></span>
@@ -49,6 +54,7 @@
     <svg viewBox="0 0 24 24"><path d="M2 14Q12 12 15 1Q13 13 22 10Q13 14 10 23Q12 13 2 14Z"/></svg><b>Tidelight</b>
     <span id="island-wave" hidden aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
   </div>
+  <span id="island-level" hidden></span>
   <div id="window-actions">
     <button id="min" data-tip="Свернуть" aria-label="Свернуть"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
     <button id="max" data-tip="Развернуть или восстановить" aria-label="Развернуть или восстановить"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
@@ -56,7 +62,7 @@
   </div>
   <div id="transport" hidden>
     <div id="island-time" hidden>
-      <span></span><input id="scrub" type="range" min="0" max="1" step="1" value="0" aria-label="Позиция трека"><span></span>
+      <span></span><div id="seek-preview" hidden></div><input id="scrub" type="range" min="0" max="1" step="1" value="0" aria-label="Позиция трека"><span></span>
     </div>
     <div id="playback" role="group" aria-label="Управление воспроизведением">
       <button id="previous-track" aria-label="Предыдущий трек" data-tip="Предыдущий трек"><svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 8 12l11 7Z"/></svg></button>
@@ -93,12 +99,14 @@
   <span>Выйти из полного экрана</span><kbd>Esc</kbd>
   <span>Источник звука</span><kbd>M</kbd>
   <span>Настройки</span><kbd>S</kbd>
+  <span>Сменить сцену</span><kbd>V</kbd>
   <span>Эквалайзер</span><kbd>E</kbd>
   <span>Режим цвета</span><kbd>C</kbd>
   <span>Выбрать режим</span><kbd>1–7</kbd>
   <span>Сдвиг оттенка</span><kbd>← →</kbd>
   <span>Пауза</span><kbd>Пробел</kbd>
   <span>Эффекты сцены</span><kbd>F</kbd>
+  <span>Скрыть или вернуть HUD</span><kbd>U</kbd>
   <span>Подсказки</span><kbd>H</kbd>
 </aside>
 <div id="notice" role="status"></div>
@@ -113,6 +121,7 @@
   <div><strong>Текущий трек</strong><small id="media-status" role="status"></small></div>
   <button id="media-access" type="button">Настроить доступ</button>
 </div>
+<section id="player-row" hidden><select id="session-picker" aria-label="Активный плеер"></select></section>
 <div id="now-playing" hidden>
   <div id="track-main">
     <div id="cover"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-3v12M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M20 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg><img alt="" hidden referrerpolicy="no-referrer"></div>
@@ -120,13 +129,49 @@
   </div>
   <div id="timeline"><span id="position"></span><progress id="seek" value="0" max="1"></progress><span id="duration"></span></div>
   <div id="track-actions">
+    <button id="favorite-track" hidden aria-pressed="false">В избранное</button>
     <button id="copy-track">Скопировать ссылку</button>
     <button id="prefer-player" aria-pressed="false">В приоритет</button>
   </div>
+  <details id="lyric-settings">
+    <summary>Текст песни</summary>
+    <input id="lyric-file" type="file" accept=".lrc,text/plain" hidden>
+    <section><button id="lyric-load">Открыть LRC…</button><button id="lyric-clear" hidden>Убрать</button></section>
+    <small id="lyric-status" role="status"></small>
+    <section><label for="lyric-mode">Режим</label><select id="lyric-mode">
+      <option value="line">По строкам</option><option value="karaoke">Караоке</option><option value="off">Скрыть</option>
+    </select></section>
+    <section><label for="lyric-place">Положение</label><select id="lyric-place">
+      <option value="bottom">Внизу</option><option value="center">По центру</option><option value="top">Вверху</option>
+    </select></section>
+    <section><label for="lyric-font">Шрифт</label><select id="lyric-font">
+      <option value="system">Системный</option><option value="serif">С засечками</option><option value="mono">Моноширинный</option>
+    </select></section>
+    <label>Размер<span></span><input id="lyric-size" type="range" min="65" max="160" step="5" value="100"></label>
+    <label>Опережение текста<span></span><input id="lyric-offset" type="range" min="-3000" max="3000" step="50" value="0"></label>
+  </details>
   <details id="track-details"><summary>Метаданные</summary><dl></dl></details>
 </div>
 <label id="lookup-setting" hidden><input type="checkbox" id="lookup"> Дополнять данные по ссылке через yt-dlp</label>
 <small id="lookup-note" hidden></small>
+<details id="recognition">
+  <summary>Локальное распознавание</summary>
+  <label><input type="checkbox" id="recognize"> Узнавать сохранённые треки</label>
+  <small>Храним только название и отпечаток спектра на этом устройстве. После 32 записей заменяем самую старую.</small>
+  <input type="text" id="reference-name" maxlength="120" aria-label="Название трека">
+  <section>
+    <button id="reference-save">Запомнить 12 с</button>
+    <button id="reference-long">Запомнить трек</button>
+    <button id="reference-import" hidden>Из файла…</button>
+  </section>
+  <section id="reference-library" hidden>
+    <select id="reference-list" aria-label="Сохранённые отпечатки"></select>
+    <button id="reference-remove">Удалить запись</button>
+    <button id="reference-clear">Очистить</button>
+  </section>
+  <small>Для трека оставьте окно видимым и нажмите «Сохранить трек» через 12 с или позже. При смене названия или через 10 минут запись сохранится сама.</small>
+  <small role="status" id="reference-state"></small>
+</details>
 </dialog>
 <dialog id="settings" class="glass" aria-label="Настройки эффекта">
   <header>Настройки эффекта<button id="done" aria-label="Закрыть">×</button></header>
@@ -136,13 +181,16 @@
     <button id="restore" hidden>Вернуть</button>
   </div>
   <div id="switcher" role="group" aria-label="Раздел настроек">
-    <button id="smoke-tab" aria-pressed="true" aria-controls="smoke-page"><svg viewBox="0 0 24 24"><path d="M2 8q5-5 10 0t10 0M2 13q5-5 10 0t10 0M2 18q5-5 10 0t10 0"/></svg>Дым</button>
+    <button id="smoke-tab" aria-pressed="true" aria-controls="smoke-page"><svg viewBox="0 0 24 24"><path d="M2 8q5-5 10 0t10 0M2 13q5-5 10 0t10 0M2 18q5-5 10 0t10 0"/></svg>Сцена</button>
     <button id="eq-tab" aria-pressed="false" aria-controls="eq-page"><svg viewBox="0 0 24 24"><path d="M3 9v6m4-10v14m5-17v20m5-16v12m4-9v6"/></svg>Эквалайзер</button>
     <button id="glass-tab" aria-pressed="false" aria-controls="glass-page"><svg viewBox="0 0 24 24"><path d="M12 2Q4 11 4 15a8 8 0 0 0 16 0q0-4-8-13ZM8 15q0 3 3 4"/></svg>Стекло</button>
     <button id="fx-tab" aria-pressed="false" aria-controls="fx-page"><svg viewBox="0 0 24 24"><path d="M10 4Q10 12 2 13Q10 14 10 22Q11 14 19 13Q11 12 10 4ZM18 2V8M15 5H21"/></svg>Эффекты</button>
   </div>
   <div id="viewport"><div id="pages">
   <div id="smoke-page" class="page">
+  <div class="eq-row"><label for="scene">Сцена</label><select id="scene" aria-label="Фоновая сцена"></select></div>
+  <div id="cinema-live" hidden><span id="cinema-now"></span><button type="button" id="cinema-stop" aria-label="Выключить Cinema">Выключить</button></div>
+  <label class="login-choice" id="camera-row"><input type="checkbox" id="camera-motion"><span>Покачивание камеры<small>Сдвиги и приближение в такт. Выключите, чтобы горизонт оставался ровным.</small></span></label>
   <div class="color-row">
     <label for="preset-color">Цвет</label><select id="preset-color" aria-label="Режим цвета"></select>
     <button id="cooler" aria-label="Уменьшить оттенок">−</button>
@@ -155,7 +203,7 @@
   <label>Сила пульсации<span></span>
     <input type="range" id="pulse" value="100" min="0" max="200" step="5">
   </label>
-  <label>Скорость дыма<span></span>
+  <label>Скорость движения<span></span>
     <input type="range" id="speed" value="100" min="0" max="300" step="5">
   </label>
   <label>Плавность смены цветов<span></span>
@@ -168,7 +216,7 @@
 
     <div class="eq-row">
       <label for="ink">Палитра</label><select id="ink" aria-label="Палитра эквалайзера">
-        <option value="sync">В цвет дыма</option>
+        <option value="sync">В цвет сцены</option>
         <option value="ice">Лёд</option>
         <option value="fire">Огонь</option>
         <option value="neon">Неон</option>
@@ -189,6 +237,11 @@
   </div>
   </div>
   <div id="glass-page" class="page" inert>
+    <div class="eq-row"><label for="art-theme">Тема</label><select id="art-theme" aria-label="Тема интерфейса">
+      <option value="classic">Классическая</option>
+      <option value="soft">Обложка · мягкая</option>
+      <option value="rich">Обложка · насыщенная</option>
+    </select></div>
     <div id="materials" role="group" aria-label="Материал стекла">
       <button data-material="clear">Чистое</button>
       <button data-material="regular">Обычное</button>
@@ -215,6 +268,176 @@
     <small id="fx-warning" hidden>Для эффектов сцены нужен WebGL 2.</small>
   </div>
   </div></div>
+  <details id="update-options" class="studio" hidden>
+    <summary>Обновления</summary>
+    <label><input id="update-auto" type="checkbox"> Искать на GitHub при запуске</label>
+    <small id="update-status" role="status">Установка перезапустит Tidelight.</small>
+    <button type="button" id="update-check">Проверить сейчас</button>
+    <button type="button" id="update-install" hidden>Установить и перезапустить</button>
+  </details>
+  <details id="saver-options" class="studio" hidden>
+    <summary>Заставка</summary>
+    <div class="eq-row"><label for="saver-delay">Простой</label><select id="saver-delay">
+      <option value="0">Выключено</option><option value="1">1 мин</option><option value="3">3 мин</option>
+      <option value="5">5 мин</option><option value="10">10 мин</option><option value="15">15 мин</option>
+      <option value="30">30 мин</option><option value="60">1 час</option>
+    </select></div>
+    <small id="saver-status" role="status">Запускается при работающем Tidelight. Системная блокировка экрана сохраняется.</small>
+    <button type="button" id="saver-preview">Показать заставку</button>
+  </details>
+  <details id="light-options" class="studio" hidden>
+    <summary>Подсветка WLED</summary>
+    <small>Подключите контроллер в локальной сети. Цвета сцены передаются по UDP на порт 21324, пока окно рисует кадры.</small>
+    <div class="eq-row"><label for="light-ip">IPv4</label><input type="text" id="light-ip" placeholder="192.168.1.42" maxlength="15"></div>
+    <div class="eq-row"><label for="light-count">Диодов</label><input type="text" inputmode="numeric" id="light-count" value="60" maxlength="3"></div>
+    <div class="eq-row"><label for="light-mode">Цвета</label><select id="light-mode"><option value="edges">По периметру</option><option value="wash">Весь кадр</option></select></div>
+    <div class="eq-row"><label for="light-corner">Начало</label><select id="light-corner"><option value="0">Слева сверху</option><option value="1">Справа сверху</option><option value="2">Справа снизу</option><option value="3">Слева снизу</option></select></div>
+    <label class="login-choice"><input id="light-reverse" type="checkbox"><span>Против часовой стрелки</span></label>
+    <label>Яркость<span id="light-percent"></span><input id="light-gain" type="range" min="0" max="100" value="45"></label>
+    <button type="button" id="light-toggle">Включить подсветку</button>
+    <small id="light-status" role="status"></small>
+    <small id="light-stats" aria-live="off"></small>
+  </details>
+  <details id="remote-options" class="studio" hidden>
+    <summary>Пульт на телефоне</summary>
+    <small>Только для доверенной локальной сети. HTTP без шифрования. Разрешайте подключение, только если код совпадает на обоих экранах.</small>
+    <div class="eq-row"><label for="remote-ip">Адрес</label><select id="remote-ip"></select></div>
+    <strong id="remote-url"></strong>
+    <small id="remote-status" role="status"></small>
+    <div class="studio-tools">
+      <button type="button" id="remote-toggle" disabled>Включить пульт</button>
+      <button type="button" id="remote-allow" hidden>Разрешить</button>
+    </div>
+  </details>
+  <details id="video-options" class="studio" hidden>
+    <summary>Экспорт видео</summary>
+    <small>Выберите свой аудиофайл. Текущая сцена, форма и эффекты попадут в ролик без интерфейса. Нужен FFmpeg в PATH.</small>
+    <button type="button" id="video-pick">Выбрать аудиофайл</button>
+    <small id="video-file"></small>
+    <div class="eq-row"><label for="video-format">Формат</label><select id="video-format"><option value="mp4">MP4 · H.264</option><option value="webm">WebM · VP9</option></select></div>
+    <div class="eq-row"><label for="video-size">Размер</label><select id="video-size"><option value="720">1280 × 720</option><option value="1080">1920 × 1080</option></select></div>
+    <div class="eq-row"><label for="video-fps">Кадров/с</label><select id="video-fps"><option value="30">30</option><option value="60">60</option></select></div>
+    <div class="studio-tools">
+      <button type="button" id="video-start" disabled>Экспорт в загрузки</button>
+      <button type="button" id="video-cancel" hidden>Отменить</button>
+    </div>
+    <small role="status" id="video-status"></small>
+  </details>
+  <details id="obs-options" class="studio" hidden>
+    <summary>Прозрачный эквалайзер для OBS</summary>
+    <small>Добавьте источник «Браузер» в OBS на этом компьютере. При каждом запуске передачи ссылка меняется. Звук подключается в OBS отдельно.</small>
+    <div class="studio-tools">
+      <button id="obs-toggle" type="button">Запустить передачу</button>
+      <button id="obs-copy" type="button" hidden>Копировать</button>
+    </div>
+    <input id="obs-link" type="text" readonly hidden aria-label="Ссылка для OBS">
+    <small id="obs-status" role="status"></small>
+  </details>
+  <details id="cinema-options" class="studio">
+    <summary>Cinema и память треков</summary>
+    <label class="login-choice"><input id="cinematic" type="checkbox"><span>Cinematic Mode</span><small id="cue-label"></small></label>
+    <div class="eq-row"><label for="cinema-interval">Смена сцен</label><select id="cinema-interval">
+      <option value="8">Раз в 8 с или реже</option><option value="16" selected>Раз в 16 с или реже</option><option value="32">Раз в 32 с или реже</option>
+    </select></div>
+    <small id="cinema-status" hidden></small>
+    <small>Каждой части трека соответствует своя сцена и форма. Короткие всплески пропускаются. Ручной выбор сцены или формы выключает Cinema.</small>
+    <details id="cue-guide"><summary>Как меняются сцены</summary><div id="cue-map"></div></details>
+    <label class="login-choice"><input id="remember-scenes" type="checkbox"><span>Запоминать настройки треков</span></label>
+    <small>Хранить на этом устройстве название, исполнителя, альбом и настройки. У трека приоритет над правилами пресетов.</small>
+    <div class="studio-tools">
+      <button id="save-song" type="button">Запомнить сейчас</button>
+      <button id="forget-song" type="button">Забыть трек</button>
+    </div>
+    <small id="song-status" role="status"></small>
+    <button id="clear-songs" type="button">Очистить память треков</button>
+  </details>
+  <details id="routes" class="studio">
+    <summary>Реакция слоёв на звук</summary>
+    <div class="eq-row"><label for="route-preset">Набор</label><select id="route-preset" aria-label="Пресет реакций"></select></div>
+    <small id="route-info"></small>
+    <div class="studio-tools">
+      <button type="button" id="route-save">Сохранить набор</button>
+      <button type="button" id="route-undo" disabled>Отменить</button>
+    </div>
+    <div id="route-editor" hidden>
+      <input id="route-name" type="text" maxlength="40" placeholder="Название набора" aria-label="Название набора реакций">
+      <div class="studio-tools"><button id="route-add" type="button">Сохранить</button><button id="route-cancel" type="button">Отмена</button></div>
+    </div>
+    <button type="button" id="route-delete" hidden>Удалить набор</button>
+    <small id="route-status" role="status"></small>
+    <div class="eq-row"><label for="route-target">Параметр</label><select id="route-target"></select></div>
+    <div class="eq-row"><label for="route-source">Сигнал</label><select id="route-source"><option value="">Без привязки</option></select></div>
+    <label>Глубина<span id="route-percent"></span><input id="route-depth" type="range" min="-100" max="100" value="25"></label>
+    <small id="route-hint"></small>
+    <div id="route-list"></div>
+  </details>
+  <details id="gallery" class="studio">
+    <summary>Галерея пресетов</summary>
+    <div class="studio-tools">
+      <select id="gallery-filter" aria-label="Показывать"><option value="all">Все</option><option value="own">Мои</option><option value="stars">Избранные</option></select>
+      <button id="shuffle-scene">Случайная сцена</button>
+    </div>
+    <div id="scene-cards"></div>
+    <div class="studio-tools">
+      <button id="scene-import">Импорт</button><input id="scene-file" type="file" hidden>
+      <button id="scene-export">Экспорт сцены</button>
+    </div>
+    <small role="status" id="studio-status"></small>
+  </details>
+  <details id="automation" class="studio">
+    <summary>Автовыбор по треку</summary>
+    <div class="eq-row"><label for="rule-type">Условие</label><select id="rule-type"><option value="artist">Исполнитель</option><option value="album">Альбом</option><option value="genre">Жанр</option></select></div>
+    <input type="text" id="rule-text" maxlength="160" placeholder="Точное название" aria-label="Название для сопоставления" autocomplete="off">
+    <div class="studio-tools"><select id="rule-preset" aria-label="Пресет для трека"></select><button id="rule-add">Применять</button></div>
+    <small>С нового трека. Сначала альбом, затем исполнитель, затем жанр.</small>
+    <div id="rule-list"></div>
+  </details>
+  <details id="wall-options" class="studio" hidden>
+    <summary>Живые обои</summary>
+    <div class="eq-row"><label for="wall-layout">Экраны</label><select id="wall-layout">
+      <option value="mirror">Одна сцена</option><option value="individual">Разные пресеты</option><option value="span">Панорама</option>
+    </select></div>
+    <div id="wall-assignments" hidden>
+      <div class="eq-row"><label for="wall-screen">Монитор</label><select id="wall-screen"></select></div>
+      <div class="eq-row"><label for="wall-preset">Пресет</label><select id="wall-preset"></select></div>
+    </div>
+    <small id="wall-info" role="status"></small>
+    <label>Параллакс<span id="wall-depth-value"></span><input id="wall-depth" type="range" min="0" max="100" value="35"></label>
+    <label class="login-choice"><input id="wall-suspend" type="checkbox" checked><span>Пауза при полноэкранной игре</span></label>
+    <label class="login-choice"><input id="wall-eco" type="checkbox" checked><span>Экономить заряд батареи</span></label>
+  </details>
+  <details id="render-options" class="studio" hidden>
+    <summary>Графика и диагностика</summary>
+    <div class="eq-row"><label for="render-api">Рендер</label>
+      <select id="render-api"><option value="web">WebGL</option><option value="native">wgpu · эксперимент</option></select>
+    </div>
+    <small id="render-device"></small>
+    <small id="render-stats">Ожидание кадров…</small>
+    <small id="render-error" role="alert"></small>
+    <small>Среднее время подготовки кадра за секунду. IPC — оценка передачи между Rust и окном. Обои и миниатюры используют WebGL.</small>
+  </details>
+  <details id="shader-options" class="studio" hidden>
+    <summary>Shader Studio · WGSL</summary>
+    <small>Фон главного окна в wgpu. Обои и экспорт используют обычную сцену.</small>
+    <div class="eq-row"><label for="shader-demo">Пример</label><select id="shader-demo">
+      <option value="rings">Кольца</option><option value="veil">Вуаль</option><option value="grid">Импульс</option>
+    </select></div>
+    <button type="button" id="shader-insert">Загрузить пример</button>
+    <small id="shader-args">Верните vec3f. Доступны координаты p (vec2f), время time, частоты bands (vec4f), удар beat, энергия energy, оттенок hue и цвет tint (vec3f).</small>
+    <textarea id="shader-body" aria-label="Тело функции shade на WGSL" aria-describedby="shader-args" rows="9" spellcheck="false" autocorrect="off" autocapitalize="off" maxlength="8192"></textarea>
+    <div class="studio-tools">
+      <button type="button" id="shader-apply">Применить в wgpu</button>
+      <button type="button" id="shader-off" disabled>Вернуть сцену</button>
+    </div>
+    <small id="shader-status" role="status"></small>
+  </details>
+  <details id="island-settings">
+    <summary>Dynamic Island</summary>
+    <div class="eq-row"><label for="island-position">Положение</label>
+      <select id="island-position"><option value="left">Слева</option><option value="center">По центру</option><option value="right">Справа</option></select>
+    </div>
+    <label class="login-choice"><input id="track-alerts" type="checkbox" checked><span>Показывать смену трека</span></label>
+  </details>
   <label id="startup-setting" class="login-choice" hidden>
     <input id="login-enabled" type="checkbox">
     <span>Запускать при входе в систему<small>В трее, с восстановлением обоев</small></span>
@@ -248,8 +471,12 @@
 <script src="desktop.js"></script>
 <script src="startup.js"></script>
 <script src="wallpaper.js"></script>
+<script src="wall-layout.js"></script>
+<script src="studio-model.js"></script>
 <script src="cover.js"></script>
 <script src="frame-budget.js"></script>
+<script src="scene-shaders.js"></script>
+<script src="scenes.js"></script>
 <script src="shader.js"></script>
 <script src="fallback.js"></script>
 <script src="spatial.js"></script>
@@ -259,16 +486,35 @@
 <script src="effects.js"></script>
 <script src="lens.js"></script>
 <script src="sessions.js"></script>
+<script src="rhythm.js"></script>
 <script src="light.js"></script>
 <script src="settings.js"></script>
 <script src="chrome.js"></script>
 <script src="presets.js"></script>
+<script src="studio.js"></script>
+<script src="cinematic.js"></script>
+<script src="track-memory.js"></script>
+<script src="cinema-controls.js"></script>
+<script src="wall-controls.js"></script>
+<script src="native-renderer.js"></script>
+<script src="shader-studio.js"></script>
 <script src="interaction.js"></script>
+<script src="art-theme.js"></script>
 <script src="combobox.js"></script>
 <script src="volume.js"></script>
 <script src="android.js"></script>
+<script src="island.js"></script>
+<script src="lrc.js"></script>
+<script src="lyrics.js"></script>
+<script src="recognition.js"></script>
 <script src="now-playing.js"></script>
 <script src="tray-player.js"></script>
 <script src="tray.js"></script>
+<script src="obs.js"></script>
+<script src="video.js"></script>
+<script src="remote.js"></script>
+<script src="lighting.js"></script>
+<script src="saver.js"></script>
+<script src="updates.js"></script>
 </body>
 </html>

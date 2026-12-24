@@ -35,7 +35,7 @@ function createSpectrumMorph() {
   let period=0, lastBeat=-Infinity, armed=true, active=null;
   function resetClock() {period=0; lastBeat=-Infinity; armed=true;}
   function advance(dt,kick) {
-    const now=performance.now()/1000;
+    const now=(globalThis.videoTime??performance.now())/1000;
     if(kick<.24) armed=true;
     const hit=armed && kick>.44;
     if(hit) {
@@ -101,7 +101,7 @@ function createSpectrumMorph() {
         [part.a,part.b]=[part.b,part.a];
       }
     }
-    const since=performance.now()/1000-lastBeat;
+    const since=(globalThis.videoTime??performance.now())/1000-lastBeat;
     let duration=.66;
     if(period && since<period*2) {
       const next=period-(since%period);

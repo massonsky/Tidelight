@@ -104,7 +104,10 @@ function createCoverPalette(read) {
       if(src) {
         try { next=await read(src); } catch { /* unavailable artwork */ }
       }
-      if(token===revision) this.transitionTo(next);
+      if(token===revision) {
+        this.transitionTo(next);
+        globalThis.uiTheme?.cover(next);
+      }
     },
     advance(dt,smooth,offset) {
       if(progress===1 && turn===offset) return false;

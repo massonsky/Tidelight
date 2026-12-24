@@ -1,7 +1,6 @@
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        // Plasma loads a self-contained copy of the same renderer, without a
-        // web server, external resources or the Tauri IPC bridge.
+    {
+        // Plasma and OBS reuse the renderer without external assets or Tauri IPC.
         println!("cargo:rerun-if-changed=../web");
         let mut page = std::fs::read_to_string("../web/index.html").unwrap();
         for entry in std::fs::read_dir("../web").unwrap().flatten() {

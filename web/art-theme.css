@@ -1,0 +1,22 @@
+@media not (forced-colors: active) {
+  body[data-art-theme],body.popup[data-art-theme] #titlebar.expanded {
+    --surface:rgb(var(--art-glass) / .94);
+    accent-color:var(--art-accent);
+  }
+  @supports (backdrop-filter:blur(1px)) {
+    @media (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) {
+      body[data-art-theme],body.popup[data-art-theme] #titlebar.expanded {
+        --surface:rgb(var(--art-glass) / clamp(.63,var(--glass-alpha,.7),.94));
+      }
+    }
+  }
+  body[data-art-theme] :is(#hud #pause,#playback #play-track,#settings #create,
+    #settings #editor button[type=submit],#panel button[aria-pressed=true],#hud #wallpaper[aria-pressed=true]) {
+    background:var(--art-accent);color:#081019;
+  }
+  body[data-art-theme] :is(#settings input[type=range],#scrub,#app-volume) {
+    background-image:linear-gradient(to right,var(--art-accent) var(--fill),#ffffff38 var(--fill));
+  }
+  body[data-art-theme] :is(#settings label span,#switcher button[aria-pressed=true]) {color:var(--art-accent)}
+  body[data-art-theme] :focus-visible {outline-color:var(--art-accent)}
+}

@@ -5,6 +5,7 @@ use tauri::{
 };
 
 pub struct Player {
+    pub(super) target: std::sync::Mutex<Option<String>>,
     menu: Menu<Wry>,
     previous: MenuItem<Wry>,
     play: MenuItem<Wry>,
@@ -45,6 +46,7 @@ pub fn append(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         &PredefinedMenuItem::separator(app)?,
     ])?;
     app.manage(Player {
+        target: Default::default(),
         menu: menu.clone(),
         previous,
         play,
@@ -59,9 +61,11 @@ pub fn append(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
 #[tauri::command]
 pub fn tray_player(
     window: WebviewWindow,
+    target: String,
     playing: bool,
     controls: [bool; 3],
     volume: Option<u8>,
+    backend: Option<String>,
     muted: bool,
 ) -> tauri::Result<()> {
     if window.label() != "main" {
@@ -70,6 +74,14 @@ pub fn tray_player(
     let Some(player) = window.try_state::<Player>() else {
         return Ok(());
     };
+    // Drop actions during a partial menu update, including a failed update.
+    // A level-only update must not interrupt a wheel gesture.
+    {
+        let mut current = player.target.lock().unwrap();
+        if current.as_ref() != Some(&target) {
+            *current = None;
+        }
+    }
     player.play.set_text(if playing {
         "Приостановить трек"
     } else {
@@ -79,9 +91,14 @@ pub fn tray_player(
     player.play.set_enabled(controls[1])?;
     player.next.set_enabled(controls[2])?;
     player.volume.set_enabled(volume.is_some())?;
+    let label = match backend.as_deref() {
+        Some("player") => "Громкость плеера",
+        Some("mixer") => "Микшер Windows",
+        _ => "Громкость",
+    };
     player.level.set_text(match volume {
         Some(_) if muted => "Звук выключен".to_owned(),
-        Some(level) => format!("Громкость · {level}%"),
+        Some(level) => format!("{label} · {level}%"),
         None => "Громкость недоступна".to_owned(),
     })?;
     player.mute.set_text(if muted {
@@ -89,6 +106,7 @@ pub fn tray_player(
     } else {
         "Отключить звук"
     })?;
+    *player.target.lock().unwrap() = Some(target);
     Ok(())
 }
 

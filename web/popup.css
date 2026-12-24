@@ -24,7 +24,7 @@ body.popup #titlebar.expanded {
 .popup #titlebar #track-chip small {display:block}
 .popup #titlebar [data-tip]::after {display:none}
 .popup #titlebar .art {background:#ffffff14;box-shadow:var(--chip)}
-.popup #titlebar #close-popup {
+.popup #titlebar :is(#pin-popup,#close-popup) {
   flex:none;width:32px;height:32px;padding:0;margin-right:3px;
   background:#ffffff17;box-shadow:var(--chip);
   transition:background .2s,transform .22s var(--flow);
@@ -41,3 +41,6 @@ body.popup #titlebar.expanded {
 @media(prefers-reduced-transparency:reduce){
   .popup #titlebar::after {display:none}
 }
+
+.popup #titlebar #pin-popup[aria-pressed=true] {background:#c1fff0;color:#0b2d33}
+.popup #titlebar #pin-popup:hover {box-shadow:var(--chip),inset 0 0 0 1px #ffffff80}

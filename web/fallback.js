@@ -38,8 +38,8 @@ function createFallback() {
     for (const [i,ctx] of [haze,silk,glints].entries()) {
       const angle = art ? 0 : base + (mode>=2 ? .13*Math.sin(colorTime+i+mid*2) : 0);
       ctx.canvas.style.setProperty('--turn',angle*360+'deg');
-      ctx.canvas.style.transform = 'scale('+(1+.1*sub+.08*bass+.08*kick)+')';
-      ctx.canvas.style.opacity = 1 - .08*volume + .08*air;
+      ctx.canvas.style.transform = 'scale('+(globalThis.cinema?.camera && !motion.matches?1+.1*sub+.08*bass+.08*kick:1)*(globalThis.cinema?.zoom??1)+')';
+      ctx.canvas.style.opacity = (1 - .08*volume + .08*air)*(1-.32*Math.max(wallLayout?.idle||0,rhythm.quiet||0))*(globalThis.cinema?.light??1);
     }
     const t = time + .55*mid + .19*high;
     const a = 68*Math.sin(t), b = 65*Math.sin(1.37*t), c = 48*Math.sin(.83*t);

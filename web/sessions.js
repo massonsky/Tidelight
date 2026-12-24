@@ -1,13 +1,27 @@
 // Keep capture IDs separate from media session IDs. Browsers often route
 // playback through a child audio process with a different PID.
 function playerKey(name) {
-  const key=(name||'').toLowerCase().replace(/\.exe$/,'').replace(/[^a-z0-9]/g,'');
+  const normalized=(name||'').toLowerCase();
+  if(/яндекс[ .-]*музыка/.test(normalized)) return 'yandexmusic';
+  const key=normalized.replace(/\.exe$/,'').replace(/[^a-z0-9]/g,'');
   for(const [pattern,label] of [
     [/spotify/,'spotify'], [/yandexmusic/,'yandexmusic'], [/yandexbrowser|^browser$/,'yandexbrowser'],
     [/msedge|microsoftedge/,'edge'], [/chromium/,'chromium'], [/chrome/,'chrome'],
     [/firefox/,'firefox'], [/brave/,'brave'], [/vlc/,'vlc'], [/comapplemusic|^music$/,'music']
   ]) if(pattern.test(key)) return label;
   return key;
+}
+// Session matching is heuristic. Capture must be stricter: the logical ID
+// includes the process generation, and a restart needs a unique replacement.
+function resolveCapture(app,sources) {
+  const exact=sources.find(s=>s.id===app.id);
+  if(exact) return {source:exact};
+  const matches=sources.filter(s=>{
+    if(app.app && s.app!==app.app) return false;
+    if(app.app && !s.matchName) return true;
+    return app.name && app.name!=='Приложение' && s.name===app.name;
+  });
+  return {source:matches.length===1?matches[0]:null,ambiguous:matches.length>1};
 }
 function matchPlayer(session,source) {
   if(!source) return 0;
@@ -16,7 +30,17 @@ function matchPlayer(session,source) {
   const names=[source.name,source.app].map(playerKey).filter(Boolean);
   return [session.player,session.app].some(s=>names.includes(playerKey(s)))?1:0;
 }
-function chooseSession(sessions,sources,mode,last,preferred) {
+function chooseSession(sessions,sources,mode,last,preferred,pinned) {
+  // An explicit transport selection must never change a manual capture or
+  // bind volume to an unrelated audio stream.
+  if(pinned) {
+    const match=sessions.filter(s=>s.id===pinned);
+    if(match.length===1) {
+      const result=chooseSession(match,sources,mode==='auto'?'auto':'system',last,preferred);
+      if(mode!=='auto') result.capture=mode;
+      return result;
+    }
+  }
   const manual=sources.find(s=>s.id===mode);
   // Paused apps can release their audio stream while keeping the media session.
   // A missing manual stream must never hand its controls to another app.

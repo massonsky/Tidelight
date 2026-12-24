@@ -134,14 +134,46 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires an active application PID in TIDELIGHT_TEST_PID"]
+    #[ignore = "requires the private PipeWire fixture in test-playback.sh"]
     fn read_live_application_volume() {
-        let pid = std::env::var("TIDELIGHT_TEST_PID")
-            .unwrap()
-            .parse()
-            .unwrap();
-        let (level, muted) = volume(Some(pid), "", None, None).unwrap();
-        println!("level={level}% muted={muted}");
+        use std::time::{Duration, Instant};
+        let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap();
+        assert!(runtime.starts_with("/tmp/tidelight-audio."));
+        assert_eq!(
+            std::env::var("PULSE_SERVER").unwrap(),
+            format!("unix:{runtime}/pulse/native")
+        );
+        assert_eq!(pactl(&["get-default-sink"]).unwrap(), b"tidelight\n");
+        let pid = |key| std::env::var(key).unwrap().parse::<u32>().unwrap();
+        let target = pid("TIDELIGHT_TEST_PID");
+        let control = pid("TIDELIGHT_CONTROL_PID");
+        assert_ne!(target, control);
+        let check = |id, expected| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let actual = volume(Some(id), "", None, None).unwrap();
+                if actual == expected {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{id}: {actual:?} != {expected:?}"
+                );
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        };
+        volume(Some(control), "", Some(63), Some(false)).unwrap();
+        check(control, (63, false));
+        for (level, mute, expected) in [
+            (Some(40), Some(false), (40, false)),
+            (None, Some(true), (40, true)),
+            (None, Some(false), (40, false)),
+            (Some(100), None, (100, false)),
+        ] {
+            volume(Some(target), "", level, mute).unwrap();
+            check(target, expected);
+            check(control, (63, false));
+        }
     }
 
     #[test]

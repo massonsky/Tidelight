@@ -15,6 +15,7 @@ struct Hover {
     icon: bool,
     panel: bool,
     manual: bool,
+    pinned: bool,
     ticket: u64,
 }
 impl Hover {
@@ -36,11 +37,12 @@ impl Hover {
         Some(self.update(Some(false), Some(false)))
     }
     fn reset(&mut self) {
+        self.pinned = false;
         self.manual = false;
         self.update(Some(false), Some(false));
     }
     fn should_hide(&self, ticket: u64) -> bool {
-        ticket == self.ticket && !self.icon && !self.panel
+        ticket == self.ticket && !self.icon && !self.panel && !self.pinned
     }
 }
 fn update(app: &AppHandle, icon: Option<bool>, panel: Option<bool>) -> u64 {
@@ -182,7 +184,13 @@ fn hide_later(app: &AppHandle, ticket: u64, delay: u64) {
         }
     });
 }
+pub fn pinned(app: &AppHandle) -> bool {
+    app.state::<Popup>().0.lock().unwrap().pinned
+}
 pub fn enter(app: &AppHandle, rect: Rect) {
+    if pinned(app) {
+        return;
+    }
     let ticket = update(app, Some(true), None);
     later(app, 300, move |app| {
         if app.state::<Popup>().0.lock().unwrap().ticket == ticket {
@@ -197,6 +205,12 @@ pub fn open(app: &AppHandle) {
     open_at(app, None);
 }
 pub fn open_at(app: &AppHandle, anchor: Option<Rect>) {
+    if pinned(app) {
+        if let Some(panel) = app.get_webview_window(LABEL) {
+            let _ = panel.set_focus();
+        }
+        return;
+    }
     let ticket = app.state::<Popup>().0.lock().unwrap().toggle();
     if let Some(ticket) = ticket {
         reveal(app, anchor, ticket, true);
@@ -218,6 +232,32 @@ pub fn dismiss(app: &AppHandle) {
 pub fn popup_markup() -> &'static str {
     let page = include_str!("../../../web/index.html");
     &page[page.find("<nav id=\"titlebar\"").unwrap()..page.find("</nav>").unwrap() + 6]
+}
+#[tauri::command]
+pub fn popup_pin(window: WebviewWindow, enabled: bool) -> tauri::Result<()> {
+    if window.label() != LABEL {
+        return Ok(());
+    }
+    let app = window.app_handle();
+    window.set_focusable(true)?;
+    let ticket = {
+        let popup = app.state::<Popup>();
+        let mut h = popup.0.lock().unwrap();
+        h.manual = true;
+        h.pinned = enabled;
+        h.update(Some(false), None)
+    };
+    if !enabled {
+        hide_later(app, ticket, 4500);
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn popup_drag(window: WebviewWindow) -> tauri::Result<()> {
+    if window.label() == LABEL && pinned(window.app_handle()) {
+        window.start_dragging()?;
+    }
+    Ok(())
 }
 #[tauri::command]
 pub fn popup_close(window: WebviewWindow) {
@@ -275,6 +315,18 @@ mod tests {
         h.reset();
         assert!(h.toggle().is_some());
         assert!(!h.should_hide(first));
+    }
+    #[test]
+    fn pin_survives_pointer_exit_and_resets_on_close() {
+        let mut h = Hover::default();
+        let ticket = h.toggle().unwrap();
+        h.pinned = true;
+        let outside = h.update(Some(false), Some(false));
+        assert!(!h.should_hide(ticket));
+        assert!(!h.should_hide(outside));
+        h.reset();
+        assert!(!h.pinned);
+        assert!(h.toggle().is_some());
     }
     #[test]
     fn stays_inside_secondary_monitor() {

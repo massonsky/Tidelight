@@ -7,7 +7,8 @@ uniform vec3 palette;
 uniform vec3 artwork[3];
 uniform float time;
 uniform vec4 bands;
-uniform vec3 accents; // treble, loudness, kick
+uniform vec4 dynamics; // voice, percussion, wave radius, drop
+uniform vec4 accents; // treble, loudness, kick, camera travel
 
 vec2 gradient(vec2 cell, float phase) {
   vec3 h = fract(cell.xyx * vec3(.1031,.1030,.0973));
@@ -41,13 +42,47 @@ float rays(float angle) {
   return .41*pow(v/1.59,3.3);
 }
 
-void main(){
-  vec2 p = (2.*gl_FragCoord.xy-size)/min(size.x,size.y);
+vec3 grade(vec3 color, vec2 p, float radius, float haze, vec2 flow) {
+  // A short traveling highlight follows a broadband attack.
+  float ring = abs(radius - dynamics.z*(1.38+.11*haze));
+  color += vec3(.26,.48,.51)*dynamics.y*exp(-24.*ring);
+  // Energy at the top of the spectrum reveals drifting points in the haze.
+  vec2 grid = (p + .04*flow)*18. - vec2(.18,.95)*time;
+  vec2 seed = gradient(floor(grid),0.);
+  vec2 offset = fract(grid)-.5-.32*seed;
+  float spark = max(0.,1.-dot(offset,offset)*48.);
+  color += vec3(.66,.95,1.)*spark*spark*smoothstep(.62,1.,seed.x)
+           *smoothstep(.08,.86,accents.x)*(1.-smoothstep(.3,1.5,radius));
+  // Map the brightness of the smoke to a spatial hue field.
+  float mode = palette.x;
+  float hue = .519 + palette.y;
+  if (mode == 2.) hue += .17*p.x + .13*p.y + .08*haze;
+  if (mode == 3.) hue += .14*sin(2.6*p.x+palette.z+flow.y*4.)+.06*p.y;
+  if (mode == 4.) hue += .12*p.y-.10*radius+.05*haze;
+  if (mode == 5.) hue += .35*radius+.19*bands.x-.25*bands.z+.32*bands.w+.1*haze;
+  vec3 wheel = clamp(abs(fract(hue+vec3(0.,.666667,.333333))*6.-3.)-1.,0.,1.);
+  float dark = min(color.r,min(color.g,color.b));
+  float peak = max(color.r,max(color.g,color.b));
+  if (mode == 6.) {
+    float depth = peak + .13*haze + .09*flow.x;
+    vec3 ink = mix(artwork[0],artwork[1],smoothstep(.46,.86,depth));
+    ink = mix(ink,artwork[2],smoothstep(.84,1.18,depth));
+    color = ink * min(1.18,peak*1.25) + .24*max(0.,peak-.94);
+  } else if (mode != 0. || palette.y != 0.) {
+    color = mix(vec3(dark),vec3(peak),wheel);
+    color += .14*pow(peak,3.)*(1.-wheel);
+  }
+  return color;
+}
+
+vec3 smoke(vec2 p) {
   p -= vec2(.12,.19);
   float breath = sin(1.9*time)*.032;
   float kick = accents.z;
-  p -= .095*vec2(sin(.72*time),cos(.94*time)-1.);
-  p /= 1. + breath + .10*bands.x + .23*kick;
+  p -= accents.w*.095*vec2(sin(.72*time),cos(.94*time)-1.);
+  p /= 1. + breath + .075*bands.y + .055*bands.x + .23*kick + .08*dynamics.w;
+  p += .045*bands.x*sin(p.yx*4.5+time);
+  p.x += .07*dynamics.x*sin(p.y*3.6+time*.8);
   // Advect two scales of noise upwards. The second samples the warped
   // coordinates of the first, rolling long folds into smaller wisps.
   vec2 drift = p*vec2(.94,.65) - vec2(.04,.29)*time;
@@ -88,30 +123,13 @@ void main(){
   }
   float mist = exp(-4.*abs(radius-edge+.18))*(.55+.45*haze);
   color += vec3(.025,.13,.14)*mist;
-  // Map the brightness of the smoke to a spatial hue field.
-  float mode = palette.x;
-  float hue = .519 + palette.y;
-  if (mode == 2.) hue += .17*p.x + .13*p.y + .08*haze;
-  if (mode == 3.) hue += .14*sin(2.6*p.x+palette.z+flow.y*4.)+.06*p.y;
-  if (mode == 4.) hue += .12*p.y-.10*radius+.05*haze;
-  if (mode == 5.) hue += .35*radius+.19*bands.x-.25*bands.z+.32*bands.w+.1*haze;
-  vec3 wheel = clamp(abs(fract(hue+vec3(0.,.666667,.333333))*6.-3.)-1.,0.,1.);
-  float dark = min(color.r,min(color.g,color.b));
-  float peak = max(color.r,max(color.g,color.b));
-  if (mode == 6.) {
-    float depth = peak + .13*haze + .09*flow.x;
-    vec3 ink = mix(artwork[0],artwork[1],smoothstep(.46,.86,depth));
-    ink = mix(ink,artwork[2],smoothstep(.84,1.18,depth));
-    color = ink * min(1.18,peak*1.25) + .24*max(0.,peak-.94);
-  } else if (mode != 0. || palette.y != 0.) {
-    color = mix(vec3(dark),vec3(peak),wheel);
-    color += .14*pow(peak,3.)*(1.-wheel);
-  }
-  gl_FragColor = vec4(color,1.);
-}`;
+  return grade(color,p,radius,haze,flow);
+}
 
-function createRenderer() {
-  const canvas = document.createElement('canvas');
+${sceneShaders}`;
+
+function createRenderer(preview=null) {
+  const canvas = preview || document.createElement('canvas');
   canvas.id = "smoke-scene";
   const gl = canvas.getContext('webgl', {alpha:false, antialias:false, depth:false});
   if (!gl) return null;
@@ -137,30 +155,71 @@ function createRenderer() {
   gl.enableVertexAttribArray(pos);
   gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0);
   const size = gl.getUniformLocation(program,'size');
+  const idle=gl.getUniformLocation(program,'idle');
+  const tile=gl.getUniformLocation(program,'tile');
   const paletteLocation = gl.getUniformLocation(program,'palette');
   const time = gl.getUniformLocation(program,'time');
   canvas.style.cssText = 'inset:0;width:100%;height:100%;filter:blur(.48vmin);transform:scale(1.03)';
-  document.body.append(canvas);
+  if(!preview) document.body.append(canvas);
   canvas.addEventListener('webglcontextlost', e => e.preventDefault());
-  canvas.addEventListener('webglcontextrestored', () => location.reload());
+  canvas.addEventListener('webglcontextrestored', () => preview ? preview.invalidate() : location.reload());
   const art = gl.getUniformLocation(program,'artwork[0]');
   const bands = gl.getUniformLocation(program,'bands');
+  const dynamics = gl.getUniformLocation(program,'dynamics');
   const accents = gl.getUniformLocation(program,'accents');
-  return (seconds, audio) => {
-    const scale = Math.min(.65, 850/Math.max(innerWidth,innerHeight))*(mobileBudget?.scale ?? 1);
-    const w = Math.max(1,Math.round(innerWidth*scale));
-    const h = Math.max(1,Math.round(innerHeight*scale));
+  const mix=gl.getUniformLocation(program,'sceneMix');
+  const hasSleeve=gl.getUniformLocation(program,'hasSleeve');
+  const sleeve=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,sleeve);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  let lastCover=null,lastBlur=-1;
+  return (seconds, audio, preset) => {
+    const id=preset?.scene===11?1:preset?.scene;
+    const blend=preset?[id,id,1,seconds]:scenes.cycle.mix;
+    const pixels=blend[0]===10 || blend[1]===10 ? scenes.texture() : null;
+    if(pixels!==lastCover) {
+      if(pixels) gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      lastCover=pixels;
+    }
+    const blur=blend[0]===0 ? (blend[1]===0 ? 1 : 1-blend[2]) : blend[1]===0 ? blend[2] : 0;
+    const t=preview?null:wallLayout?.frame(innerWidth,innerHeight);
+    const radius=t?.blurUnit ? (.0048*blur*t.blurUnit*Math.min(innerWidth/t.w,innerHeight/t.h))+'px'
+      : (.48*blur)+'vmin';
+    if(!preview && lastBlur!==radius) {
+      canvas.style.filter=blur?'blur('+radius+')':'none';
+      lastBlur=radius;
+    }
+    if(!preview && wallLayout?.clock) blend[3]=wallLayout.rotation*(motion.matches?.15:1);
+    gl.uniform4fv(mix,blend);
+    gl.uniform1f(hasSleeve,pixels?1:0);
+    const scale = globalThis.videoTime!==undefined?1:Math.min(.65, 850/Math.max(innerWidth,innerHeight))*(mobileBudget?.scale ?? 1);
+    const w = preview?144:Math.max(1,Math.round(innerWidth*scale));
+    const h = preview?80:Math.max(1,Math.round(innerHeight*scale));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
     }
     gl.viewport(0,0,w,h);
     gl.uniform2f(size,w,h);
+    const zoom=preview?1:globalThis.cinema?.zoom??1;
+    if(t) {
+      const unit=Math.min(t.width,t.height)*zoom;
+      gl.uniform4f(tile,(2*t.x+t.w-t.width+2*t.dx)/unit,(t.height-2*t.y-t.h-2*t.dy)/unit,
+        1.03*t.w/unit,1.03*t.h/unit);
+    } else gl.uniform4f(tile,0,0,w/Math.min(w,h)/zoom,h/Math.min(w,h)/zoom);
+    // The shader multiplies RGB by (1 - .32 * idle).
+    const light=(1-.32*Math.max(wallLayout?.idle||0,rhythm.quiet||0))*(globalThis.cinema?.light??1);
+    gl.uniform1f(idle,preview?0:(1-light)/.32);
     gl.uniform1f(time,seconds);
-    gl.uniform3f(paletteLocation,...colorState(),colorTime);
-    if(coverActive()) gl.uniform3fv(art,coverPalette.rgb);
+    if(preset) gl.uniform3f(paletteLocation,preset.mode,preset.hue+[0,seconds*.15,seconds*.135,.025,-.49,seconds*.05,0][preset.mode],seconds);
+    else gl.uniform3f(paletteLocation,...colorState(),colorTime);
+    if(preset?preset.mode===6:coverActive()) gl.uniform3fv(art,coverPalette.rgb);
     gl.uniform4f(bands,...audio.slice(0,4));
-    gl.uniform3f(accents,...audio.slice(4));
+    gl.uniform4f(accents,...audio.slice(4),Number(!preview && !motion.matches && !!globalThis.cinema?.camera));
+    gl.uniform4f(dynamics,...rhythm.uniforms(motion.matches,preset?preset.pulse/100:modulation.factor('pulse',tuning.pulse)));
     gl.drawArrays(gl.TRIANGLES,0,3);
   };
 }

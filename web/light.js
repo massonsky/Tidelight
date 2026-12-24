@@ -4,38 +4,63 @@ const levels = Array(7).fill(0);
 // velocity instead of jumping to a different noise phase on each beat.
 const flow = Array(7).fill(0);
 function advance(dt) {
-  equalizer.advance(dt);
+  rhythm.advance(dt);
+
+  const pulse=rhythm.pulse(levels[6]);
+  if(!wallLayout?.clock?.cue) globalThis.cinema?.advance(dt,rhythm,pulse,motion.matches);
+  equalizer.advance(dt,pulse);
   effects.advance(dt);
   for (let i=0; i<7; ++i) {
     const attack = i===6 ? .022 : i<2 ? .052 : .13;
     const release = i===6 ? .105 : i<2 ? .19 : .34;
-    const tau = levels[i]>flow[i] ? attack : release;
-    flow[i] += (levels[i]-flow[i]) * (1-Math.exp(-dt/tau));
+    const target = i===6 ? pulse : levels[i];
+    const tau = target>flow[i] ? attack : release;
+    flow[i] += (target-flow[i]) * (1-Math.exp(-dt/tau));
   }
-  const speed = .33 + .35*flow[2] + .28*flow[5] + 1.4*flow[6];
-  const step = dt * speed * (motion.matches ? .2 : 1);
-  elapsed += step * tuning.speed;
-  advanceColor(dt,step);
+  modulation.advance(dt,flow,rhythm,motion.matches);
+  const rate=modulation.factor('speed',tuning.speed);
+  scenes.cycle.advance(dt,rhythm,motion.matches,rate);
+  const speed = .33 + .35*flow[2] + .28*flow[5] + 1.4*flow[6] + .12*rhythm.voice;
+  wallLayout?.advance(dt,flow[5],motion.matches);
+  const step = dt * speed * (motion.matches ? .2 : 1)*(1-.78*(wallLayout?.idle||0));
+  elapsed += step * rate;
+  advanceColor(dt,step,pulse);
+  wallLayout?.sync(motion.matches);
 }
 function render() {
-  if(islandsView) return;
+  if(islandsView || window.wallpaperSuspended || (wallpaperView && !videoView && document.hidden)) return;
+  if(obsOnly) {equalizer.paint();return;}
   const audio = motion.matches ? flow.map(v=>v*.24) : flow.slice();
-  for (const band of [0,1,6]) audio[band] *= tuning.pulse;
+  for (const band of [0,1,6]) audio[band] *= modulation.factor('pulse',tuning.pulse);
+  if(window.nativeRenderer?.frame(elapsed,audio)) return;
+  const before=performance.now();
   draw(elapsed,audio);
   equalizer.paint();
   lens.paint(true);
+  if(window.nativeRenderer) {
+    const surface=byId('smoke-scene');
+    if(surface) window.nativeRenderer.record(performance.now()-before,surface.width,surface.height);
+  }
 }
 let draw;
-try { draw = createRenderer(); } catch (error) { console.warn(error); }
-draw ??= createFallback();
+const obsOnly=typeof obsView!=='undefined' && obsView;
+try { draw = obsOnly?()=>{}:createRenderer(); } catch (error) { console.warn(error); }
+if(!draw) {
+  draw=createFallback();
+  const picker=document.getElementById('scene');
+  picker.value='0';
+  picker.disabled=true;
+  picker.options[0].text='Дым · без WebGL';
+}
 window.addEventListener("resize", () => render());
 let paused = false, elapsed = 0, last = 0, frame;
 function tick(now) {
-  if(mobileBudget && !mobileBudget.due(now,window.tidelightConserve || motion.matches)) {
+  if((wallLayout && !androidWallpaper && !wallLayout.due(now,motion.matches)) ||
+      (mobileBudget && !mobileBudget.due(now,window.tidelightConserve || motion.matches))) {
     frame=requestAnimationFrame(tick);
     return;
   }
-  if (last) advance(Math.min(100, now-last)/1000);
+  if (last) advance(Math.min(wallLayout?200:100, now-last)/1000);
   last = now;
   render();
   frame = requestAnimationFrame(tick);
@@ -44,7 +69,7 @@ function resume() {
   cancelAnimationFrame(frame);
   last = 0;
   mobileBudget?.reset();
-  if (!islandsView && !paused && !document.hidden && !window.wallpaperSuspended) frame = requestAnimationFrame(tick);
+  if (!videoView && !islandsView && !paused && !document.hidden && !window.wallpaperSuspended) frame = requestAnimationFrame(tick);
 }
 document.addEventListener('visibilitychange', resume);
 window.addEventListener('keydown', event => {
@@ -70,31 +95,72 @@ function updateWave() {
   const colors=appearance.inkColors().join(',');
   if(wave.style.getPropertyValue('--ink')!==colors) wave.style.setProperty('--ink',colors);
   waveBars.forEach((bar,i)=>{
-    bar.style.height=!motion.matches ? (4+Math.round(18*Math.min(1,levels[i]*1.6)))+'px' : '';
+    const start=Math.floor(i*equalizer.bins.length/waveBars.length);
+    const end=Math.floor((i+1)*equalizer.bins.length/waveBars.length);
+    let peak=0;
+    for(let b=start;b<end;b++) peak=Math.max(peak,equalizer.bins[b]);
+    bar.style.height=!motion.matches ? (4+Math.round(18*peak))+'px' : '';
   });
 }
 const invoke = wallpaperView ? null : window.__TAURI__?.core.invoke;
+let captureEpoch=0;
 let selected = '', pending = false, captureError = '';
-if (invoke) setInterval(async () => {
+let trackReset=null;
+function beginTrack() {
+  // Ignore in-flight reads and wait for the native FFT to reset before
+  // accepting a first section. A late completion cannot release a newer reset.
+  captureEpoch++;
+  rhythm.receive(null);
+  levels.fill(0);
+  flow.fill(0);
+  equalizer.clear();
+  globalThis.cinema?.restart();
+  if(!invoke) return;
+  const pendingReset=invoke('reset_analysis').catch(()=>{});
+  trackReset=pendingReset;
+  pendingReset.then(()=>{if(trackReset===pendingReset) trackReset=null;});
+}
+async function pollSpectrum() {
   if (window.tidelightAndroid && paused && !panel.open) return;
-  if (!selected || pending || (document.hidden && (window.tidelightAndroid || !panel.open))) return;
+  if (!selected || pending || trackReset || document.hidden) return;
   pending = true;
-  const current = selected;
+  const current = selected, epoch=captureEpoch;
   try {
-    const [values,error,spectrum] = await invoke('spectrum');
-    if (selected !== current) return;
+    const started=performance.now();
+    const [values,error,spectrum,features] = await invoke('spectrum');
+    if (document.hidden || selected !== current || epoch!==captureEpoch) return;
     if(window.tidelightAndroid && error) return androidCaptureStopped(error);
+    if(error) globalThis.recognition?.reset();
+    else globalThis.recognition?.feed(spectrum,started,epoch);
+    rhythm.receive(error?null:features,(started+performance.now())/2);
     levels.splice(0,7,...values);
     equalizer.bins.set(spectrum);
     captureError=error;
     updateWave();
     if (panel.open) {
-      message.textContent = error || (values[5]>.002 ? 'Есть сигнал' : 'Ожидание звука…');
+      message.textContent = error || rhythm.label();
       bars.forEach((bar,i)=>bar.style.height = levels[i]*100+'%');
     }
-  } catch (error) { captureError=message.textContent=String(error); updateWave(); }
+  } catch (error) {
+    if(epoch!==captureEpoch) return;
+    globalThis.recognition?.reset();
+    rhythm.receive(null);
+    levels.fill(0);
+    equalizer.bins.fill(0);
+    captureError=message.textContent=String(error);
+    updateWave();
+  }
   finally { pending = false; }
-},33);
+}
+if(invoke) {
+  let timer;
+  const followVisibility=()=>{
+    clearInterval(timer);
+    if(!document.hidden) timer=setInterval(pollSpectrum,33);
+  };
+  document.addEventListener('visibilitychange',followVisibility);
+  followVisibility();
+}
 function togglePanel() {
   if (settings.open) settings.close();
   closePalette();

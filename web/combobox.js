@@ -32,12 +32,24 @@
   function commit() {
     if (!active || !current()) return;
     const {select,button}=active;
-    const index=Number(current().dataset.index);
+    const row=current();
+    const index=Number(row.dataset.index);
+    // The native options can change before MutationObserver delivers a refresh.
+    const option=select.options[index];
+    if(select.disabled || !option || option.value!==row.dataset.value || !available(option)) {
+      refresh(active);
+      return;
+    }
     close();
     button.focus({preventScroll:true});
     select.selectedIndex=index;
     select.dispatchEvent(new Event('input',{bubbles:true}));
     select.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  function available(option) {
+    const parent=option.parentElement;
+    return !option.disabled && !option.hidden && !parent.disabled &&
+      !(parent.tagName==='OPTGROUP' && parent.hidden);
   }
   function open(field) {
     close();
@@ -47,9 +59,23 @@
     button.focus({preventScroll:true});
     button.setAttribute('aria-expanded','true');
     menu.setAttribute('aria-label',field.name);
+    const selectedIndex=buildRows(select);
+    if (!rows.length) return close();
+    select.closest('dialog').append(menu);
+    menu.hidden=false;
+    if(menu.showPopover) menu.showPopover();
+    const up=position(button);
+    menu.scrollTop=0;
+    highlight(selectedIndex);
+    animateUI(menu,up?'translateY(5px) scale(.985,.92)':'translateY(-5px) scale(.985,.92)',190);
+    // A quick click may arrive while the dialog is still unfolding.
+    const opening=transitions.get(select.closest('dialog'));
+    opening?.finished.then(()=>{if(active===field) position(button);},()=>{});
+  }
+  function buildRows(select) {
     let group, selectedIndex=0;
     for (const option of select.options) {
-      if (option.disabled || option.hidden || option.parentElement.disabled) continue;
+      if (!available(option)) continue;
       if (group!==option.parentElement && option.parentElement.tagName==='OPTGROUP') {
         group=option.parentElement;
         const title=document.createElement('div');
@@ -62,23 +88,29 @@
       row.setAttribute('role','option');
       row.id='choice-'+option.index;
       row.dataset.index=option.index;
+      row.dataset.value=option.value;
       row.setAttribute('aria-selected',option.selected);
       row.textContent=option.label;
       if(option.selected) selectedIndex=rows.length;
       rows.push(row);
       menu.append(row);
     }
-    if (!rows.length) return close();
-    select.closest('dialog').append(menu);
-    menu.hidden=false;
-    if(menu.showPopover) menu.showPopover();
-    const up=position(button);
-    menu.scrollTop=0;
-    highlight(selectedIndex);
-    animateUI(menu,up?'translateY(5px) scale(.985,.92)':'translateY(-5px) scale(.985,.92)',190);
-    // A quick click may arrive while the dialog is still unfolding.
-    const opening=transitions.get(select.closest('dialog'));
-    opening?.finished.then(()=>{if(active===field) position(button);},()=>{});
+    return selectedIndex;
+  }
+  function refresh(field) {
+    if(active!==field) return;
+    const {select,button}=field;
+    if(select.disabled || button.closest('[hidden],[inert]')) return close();
+    const value=current()?.dataset.value;
+    button.removeAttribute('aria-activedescendant');
+    menu.replaceChildren();
+    rows=[];
+    cursor=-1;
+    buildRows(select);
+    if(!rows.length) return close();
+    position(button);
+    // Do not commit a neighbouring process when the highlighted one disappears.
+    highlight(rows.findIndex(row=>row.dataset.value===value));
   }
   function position(button) {
     const box=button.getBoundingClientRect();
@@ -100,15 +132,17 @@
   }
   function onKey(event,field) {
     const key=event.key;
-    if (event.ctrlKey || event.metaKey) return;
+    if (event.ctrlKey || event.metaKey || event.isComposing) return;
+    if (key==='Tab') {close();return;}
+    if (event.altKey && !['ArrowUp','ArrowDown'].includes(key)) return;
     const printable=key.length===1 && key!==' ';
-    if(key==='Tab') {close();return;}
     if(key==='Escape' && !active) return;
     if(!active && printable && ['KeyS','KeyM'].includes(event.code)) return;
     if(!printable && !['Enter',' ','Escape','ArrowUp','ArrowDown','Home','End','PageDown','PageUp'].includes(key)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (key==='Escape') return close();
+    if (key==='Escape' || (event.altKey && key==='ArrowUp')) return close();
+    if (event.altKey) {if(!active) open(field);return;}
     if (key==='Enter'||key===' ') {
       if(!event.repeat) active ? commit() : open(field);
       return;
@@ -149,8 +183,9 @@
       button.setAttribute('aria-label',name+' · '+text);
       button.disabled=select.disabled;
     }
-    new MutationObserver(()=>{if(active===field) close();sync();})
-      .observe(select,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','label']});
+    new MutationObserver(()=>{sync();refresh(field);})
+      .observe(select,{childList:true,subtree:true,characterData:true,attributes:true,
+        attributeFilter:['disabled','label','value','hidden','selected']});
     select.addEventListener('sync',sync);
     select.addEventListener('change',sync);
     button.onclick=()=>active===field?close():open(field);
@@ -164,13 +199,16 @@
   });
   menu.addEventListener('click',e=>{
     const row=e.target.closest('[role=option]');
-    if(row) {highlight(rows.indexOf(row),false);commit();}
+    if(row && rows.includes(row)) {highlight(rows.indexOf(row),false);commit();}
+  });
+  document.addEventListener('focusin',e=>{
+    if(active && e.target!==active.button && !menu.contains(e.target)) close();
   });
   document.addEventListener('pointerdown',e=>{
     if (active && !menu.contains(e.target) && !active.button.contains(e.target)) close();
   },true);
   document.addEventListener('scroll',e=>{
-    if (active && e.target!==menu) close();
+    if (active && e.target.contains?.(active.button)) close();
   },true);
   window.addEventListener('resize',close);
   window.addEventListener('blur',close);

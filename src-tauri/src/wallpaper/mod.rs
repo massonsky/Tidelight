@@ -1,5 +1,8 @@
 // The controller owns capture. Background renderers receive only visual
 // settings, island display data and the spectrum, never PCM.
+mod clock;
+#[cfg(any(windows, target_os = "macos", test))]
+mod topology;
 use crate::audio::Audio;
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -15,11 +18,88 @@ pub use platform::recover;
 mod platform;
 
 #[derive(Default)]
-pub struct Wallpaper(Mutex<Option<platform::Running>>);
+pub struct Wallpaper(Mutex<Option<platform::Running>>, Mutex<clock::Clock>);
 
-fn frame(app: &AppHandle, scene: &Value) -> Value {
-    let (levels, bins) = app.state::<Audio>().visuals();
-    json!({"scene":scene,"levels":levels,"bins":bins})
+#[tauri::command]
+pub fn wallpaper_displays(app: AppHandle) -> Result<Vec<Value>, String> {
+    let displays = app.available_monitors().map_err(|e| e.to_string())?;
+    Ok(describe(&app, &displays))
+}
+
+fn describe(app: &AppHandle, displays: &[tauri::Monitor]) -> Vec<Value> {
+    let primary = app.primary_monitor().ok().flatten();
+    displays.iter()
+        .map(|d| {
+            let name = d.name().map_or("", String::as_str);
+            let unique =
+                !name.is_empty() && displays.iter().filter(|s| s.name() == d.name()).count() == 1;
+            let pos = d.position();
+            let size = d.size();
+            let id = if unique {
+                format!("screen:{name}")
+            } else {
+                format!("screen:{}:{}:{}", name, pos.x, pos.y)
+            };
+            let main=primary.as_ref().is_some_and(|m|m.position()==pos && m.name()==d.name());
+            json!({"id":id,"name":name,"x":pos.x,"y":pos.y,"w":size.width,"h":size.height,"scale":d.scale_factor(),"primary":main})
+        })
+        .collect()
+}
+
+fn needs_spectrum(scene: &Value, power: &Value) -> bool {
+    scene["paused"] != true
+        && power["locked"] != true
+        && (power["full"] != true || scene["desktop"]["suspend"] == false)
+}
+
+fn frame(app: &AppHandle, mut data: Value, islands: bool) -> Value {
+    let active = !islands && needs_spectrum(&data["scene"], &data["power"]);
+    let audio = app.state::<Audio>();
+    let (levels, bins, features) = if active {
+        audio.visuals()
+    } else {
+        #[cfg(not(target_os = "linux"))]
+        {
+            audio.peek_visuals()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            Default::default()
+        }
+    };
+    if !islands && data["scene"]["desktop"]["layout"] == "span" {
+        data["clock"] =
+            app.state::<Wallpaper>()
+                .1
+                .lock()
+                .unwrap()
+                .snapshot(&data["scene"], &levels, &features);
+    }
+    data["levels"] = json!(levels);
+    data["bins"] = json!(bins);
+    data["features"] = json!(features);
+    data
+}
+
+#[cfg(test)]
+mod power_tests {
+    use super::*;
+
+    #[test]
+    fn idle_wallpapers_do_not_keep_analysis_awake() {
+        let mut scene = json!({});
+        assert!(needs_spectrum(&scene, &Value::Null));
+        assert!(needs_spectrum(
+            &scene,
+            &json!({"battery":true,"covered":true})
+        ));
+        assert!(!needs_spectrum(&scene, &json!({"full":true})));
+        scene["desktop"] = json!({"suspend":false});
+        assert!(needs_spectrum(&scene, &json!({"full":true})));
+        assert!(!needs_spectrum(&scene, &json!({"locked":true})));
+        scene["paused"] = json!(true);
+        assert!(!needs_spectrum(&scene, &Value::Null));
+    }
 }
 
 #[tauri::command]
@@ -34,6 +114,7 @@ pub async fn wallpaper_mode(app: AppHandle, scene: Option<Value>) -> Result<(), 
         let mut active = state.0.lock().unwrap();
         if let Some(scene) = scene {
             if active.is_none() {
+                *state.1.lock().unwrap() = clock::Clock::default();
                 *active = Some(platform::start(&app, scene)?);
             }
         } else if let Some(running) = active.as_mut() {
@@ -47,12 +128,25 @@ pub async fn wallpaper_mode(app: AppHandle, scene: Option<Value>) -> Result<(), 
 }
 
 #[tauri::command]
-pub fn wallpaper_update(state: State<Wallpaper>, scene: Value) {
-    if let Ok(mut active) = state.0.try_lock() {
+pub async fn wallpaper_update(app: AppHandle, scene: Value) -> Result<(), String> {
+    // Creating a WebView may synchronously call the main thread. Do not
+    // perform layout changes or wait on the mode lock from a UI callback.
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Wallpaper>();
+        let mut active = state.0.lock().map_err(|_| "Не удалось обновить фон")?;
         if let Some(running) = active.as_mut() {
+            if scene["desktop"]["layout"] != "span" {
+                *state.1.lock().unwrap() = clock::Clock::default();
+            }
+            #[cfg(target_os = "linux")]
             running.update(scene);
+            #[cfg(not(target_os = "linux"))]
+            running.update(&app, scene)?;
         }
-    }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Не удалось обновить фон")?
 }
 
 #[cfg(target_os = "linux")]
@@ -65,19 +159,24 @@ pub fn on_exit(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn wallpaper_frame(app: AppHandle) -> Option<Value> {
+pub fn wallpaper_frame(app: AppHandle, window: tauri::WebviewWindow) -> Option<Value> {
     #[cfg(not(target_os = "linux"))]
     {
-        app.state::<Wallpaper>()
+        let mut data = app
+            .state::<Wallpaper>()
             .0
             .try_lock()
             .ok()?
             .as_ref()
-            .map(|r| frame(&app, &r.scene))
+            .map(|r| json!({"scene":r.scene}))?;
+        if window.label().starts_with("wallpaper-") {
+            platform::environment(&window, &mut data);
+        }
+        Some(frame(&app, data, window.label() == "islands"))
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = app;
+        let _ = (app, window);
         None
     }
 }

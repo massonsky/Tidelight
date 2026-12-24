@@ -66,5 +66,9 @@ const appearance = (() => {
     inkColors().forEach((color,i)=>brush.addColorStop(i/2,color));
     return brush;
   }
-  return {get current(){return current;},defaults,apply,gradient,inkColors};
+  return {get live(){
+    const look={...current};
+    for(const slider of sliders) look[slider.id]=modulation.value(slider.id,current[slider.id]);
+    return look;
+  },get current(){return current;},defaults,apply,gradient,inkColors};
 })();
