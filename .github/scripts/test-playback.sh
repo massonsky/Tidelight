@@ -28,6 +28,14 @@ if wireplumber --help | grep -q -- '--profile'; then
   policy=(-p policy)
 elif [[ -f /usr/share/wireplumber/policy.conf ]]; then
   policy=(-c policy.conf)
+  # WirePlumber 0.4 normally creates default metadata in the main profile.
+  # Provide it inside the private daemon without starting hardware monitors.
+  mkdir -p "$XDG_CONFIG_HOME/pipewire/pipewire.conf.d"
+  cat > "$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/90-test-metadata.conf" <<'EOF'
+context.objects = [
+  { factory = metadata args = { metadata.name = default } }
+]
+EOF
 else
   echo "WirePlumber policy profile unavailable" >&2
   exit 1
@@ -54,7 +62,13 @@ for i in {1..100}; do
 done
 [[ "$(pactl list short sinks | cut -f2)" == tidelight ]]
 [[ -z "$(pactl list short sink-inputs)" ]]
-pactl set-default-sink tidelight
+# A visible sink can precede the policy service's default-node selection.
+for i in {1..100}; do
+  [[ "$(pactl get-default-sink)" == tidelight ]] && break
+  if (( i == 20 )); then pactl set-default-sink tidelight; fi
+  sleep .1
+done
+[[ "$(pactl get-default-sink)" == tidelight ]]
 pactl set-sink-volume tidelight 100%
 initial=$(pactl get-sink-volume tidelight)
 paplay --device=tidelight --client-name=TidelightTarget "$XDG_RUNTIME_DIR/noise.wav" &
