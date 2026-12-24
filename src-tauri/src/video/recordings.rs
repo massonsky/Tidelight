@@ -62,7 +62,12 @@ fn match_recordings() {
         ] {
             let mut analyzer = Analyzer::new();
             let mut meters = vec![];
-            for hop in pcm[offset_ms * 48 * 4..].chunks_exact(HOP * 4).take(421) {
+            for hop in pcm[offset_ms * 48 * 4..]
+                .as_chunks::<{ HOP * 4 }>()
+                .0
+                .iter()
+                .take(421)
+            {
                 let (samples, _) = hop.as_chunks::<4>();
                 let samples = std::array::from_fn(|i| f32::from_le_bytes(samples[i]) * gain);
                 analyzer.update_mono(&samples, 50);

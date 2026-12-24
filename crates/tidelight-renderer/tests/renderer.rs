@@ -43,9 +43,9 @@ fn render_all_scenes_with_padded_rows() {
         };
         let pixels = draw(&p);
         assert_eq!(pixels.len(), 97 * 65 * 4);
-        assert!(pixels.chunks_exact(4).all(|v| v[3] == 255));
+        assert!(pixels.as_chunks::<4>().0.iter().all(|v| v[3] == 255));
         assert!(
-            pixels.chunks_exact(4).any(|v| v != &pixels[..4]),
+            pixels.as_chunks::<4>().0.iter().any(|v| v != &pixels[..4]),
             "blank scene {id}"
         );
         assert!(!images.contains(&pixels), "duplicate scene {id}");
@@ -153,17 +153,23 @@ fn studio_swaps_only_valid_shaders() {
     for &example in &examples {
         assert!(!gpu.shader(Some(example)).unwrap());
         let pixels = render(&mut gpu, &input);
-        assert!(pixels.chunks_exact(4).any(|p| p != &pixels[..4]));
+        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p != &pixels[..4]));
     }
     gpu.shader(Some("return vec3f(beat, bands.y, energy);"))
         .unwrap();
     assert!(render(&mut gpu, &input)
-        .chunks_exact(4)
-        .all(|c| c == [0, 0, 0, 255]));
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|c| *c == [0, 0, 0, 255]));
     input[18] = 1.;
     input[9] = 0.5;
     let painted = render(&mut gpu, &input);
-    assert!(painted.chunks_exact(4).all(|c| c == [255, 128, 0, 255]));
+    assert!(painted
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|c| *c == [255, 128, 0, 255]));
     assert!(gpu.shader(Some("return vec3f(not_defined);")).is_err());
     assert_eq!(painted, render(&mut gpu, &input));
     gpu.shader(None).unwrap();

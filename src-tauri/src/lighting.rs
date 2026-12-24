@@ -189,7 +189,7 @@ mod tests {
         connection.replace(None);
         let current = connection.replace(Some(open()));
         let mut received = [0; 1500];
-        for rgb in frames.chunks_exact(1470) {
+        for rgb in frames.as_chunks::<1470>().0 {
             connection.frame(stale, &[0; 1470]).unwrap();
             connection.frame(current, rgb).unwrap();
             assert_eq!(receiver.recv(&mut received).unwrap(), 1472);

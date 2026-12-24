@@ -8,12 +8,12 @@ fn draw_native_saver_cycle() {
     let mut renderer = Renderer::new().unwrap();
     // Two landscape frames (steady and blending) and five portrait palettes per scene.
     let mut images = Vec::new();
-    for (i, bytes) in packets.chunks_exact(FRAME).enumerate() {
+    for (i, bytes) in packets.as_chunks::<FRAME>().0.iter().enumerate() {
         let pixels = renderer.render(Scene::parse(bytes).unwrap()).unwrap();
         assert_eq!(pixels.len(), 97 * 65 * 4);
-        assert!(pixels.chunks_exact(4).all(|v| v[3] == 255));
+        assert!(pixels.as_chunks::<4>().0.iter().all(|v| v[3] == 255));
         assert!(
-            pixels.chunks_exact(4).any(|v| v != &pixels[..4]),
+            pixels.as_chunks::<4>().0.iter().any(|v| v != &pixels[..4]),
             "blank {i}"
         );
         assert!(!images.contains(&pixels), "frozen frame {i}");

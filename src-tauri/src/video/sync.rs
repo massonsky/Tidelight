@@ -70,8 +70,10 @@ fn samples(file: &Path) -> Vec<f32> {
         "f32le",
         "pipe:1",
     ]))
-    .chunks_exact(4)
-    .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+    .as_chunks::<4>()
+    .0
+    .iter()
+    .map(|v| f32::from_le_bytes(*v))
     .collect()
 }
 
@@ -178,9 +180,11 @@ fn decoded(path: &Path) -> (usize, Vec<f32>) {
     assert!(child.0.wait().unwrap().success());
     (
         pcm.len() / 4,
-        pcm.chunks_exact(4)
+        pcm.as_chunks::<4>()
+            .0
+            .iter()
             .step_by(6)
-            .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+            .map(|v| f32::from_le_bytes(*v))
             .collect(),
     )
 }

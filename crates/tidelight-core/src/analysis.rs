@@ -236,7 +236,7 @@ mod tests {
                 samples[..200].fill(0.2f32);
             }
             let mut bytes = [0; HOP * 4];
-            for (dst, sample) in bytes.chunks_exact_mut(4).zip(samples) {
+            for (dst, sample) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(samples) {
                 dst.copy_from_slice(&sample.to_le_bytes());
             }
             desktop.update(&bytes, 50);
@@ -359,13 +359,15 @@ mod recorded_voice {
         let mut a = Analyzer::new();
         let mut peak = 0f32;
         let mut sum = 0.;
-        let frames = input.chunks_exact(HOP * 4);
+        let (frames, _) = input.as_chunks::<{ HOP * 4 }>();
         let n = frames.len();
         assert!(n > 0);
         for frame in frames {
             let samples = frame
-                .chunks_exact(4)
-                .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()) * gain);
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes) * gain);
             a.analyze(samples, 50);
             let voice = a.features()[5];
             assert!((0.0..=1.0).contains(&voice));
@@ -395,8 +397,10 @@ mod recorded_voice {
     fn speech_with_recorded_noise() {
         fn decode(name: &str) -> Vec<f32> {
             recording(name)
-                .chunks_exact(4)
-                .map(|x| f32::from_le_bytes(x.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|x| f32::from_le_bytes(*x))
                 .collect()
         }
         fn rms(samples: &[f32]) -> f32 {
@@ -411,7 +415,12 @@ mod recorded_voice {
             for (score, gain) in scores.iter_mut().zip([0., ratio / 10f32.sqrt(), ratio]) {
                 let mut analyzer = Analyzer::new();
                 let mut quiet = 0;
-                for (clean, background) in speech.chunks_exact(HOP).zip(bed.chunks_exact(HOP)) {
+                for (clean, background) in speech
+                    .as_chunks::<HOP>()
+                    .0
+                    .iter()
+                    .zip(bed.as_chunks::<HOP>().0)
+                {
                     let mixed = std::array::from_fn(|i| (clean[i] + gain * background[i]) * 0.25);
                     assert!(mixed.iter().all(|x| x.abs() < 1.));
                     analyzer.update_mono(&mixed, 50);

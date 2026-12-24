@@ -211,7 +211,10 @@ fn fingerprint(path: &Path) -> Result<Vec<u8>, String> {
                 return Err("Выберите трек до 10 минут".into());
             }
             dsp.update(&pcm, 50);
-            for (v, pair) in frame.iter_mut().zip(dsp.spectrum().chunks_exact(2)) {
+            for (v, pair) in frame
+                .iter_mut()
+                .zip(dsp.spectrum().as_chunks::<2>().0.iter())
+            {
                 *v += pair[0] + pair[1];
             }
         }
