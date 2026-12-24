@@ -75,6 +75,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: Match the macOS test deployment target to the Tauri bundle
+        if: runner.os == 'macOS'
+        run: |
+          target=$(node -p "require('./src-tauri/tauri.conf.json').bundle.macOS.minimumSystemVersion")
+          [[ "$target" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          echo "MACOSX_DEPLOYMENT_TARGET=$target" >> "$GITHUB_ENV"
       - name: Install Linux WebView and audio dependencies
         if: runner.os == 'Linux'
         run: |
