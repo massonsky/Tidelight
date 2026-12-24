@@ -207,8 +207,20 @@ jobs:
       - name: Install Windows FFmpeg
         if: runner.os == 'Windows'
         run: choco install ffmpeg --yes --no-progress
-      - name: Install macOS FFmpeg with the full codec set
-        if: runner.os == 'macOS'
+      - name: Install macOS Intel FFmpeg and ffprobe without building Homebrew dependencies
+        if: matrix.platform == 'macos-x64'
+        working-directory: ${{ runner.temp }}
+        run: |
+          # ffmpeg-binaries 1.1.0 contains the static Intel builds from evermeet.
+          # Extract only the test tools, without installing the Python package.
+          curl --fail --location --retry 3 -o tools.whl \
+            'https://files.pythonhosted.org/packages/93/da/acf26c164c837856014a1c7db6d0421cbdc132eae3d5d2ec17ca1200be2d/ffmpeg_binaries-1.1.0-py3-none-macosx_10_15_universal2.whl'
+          echo 'a3e5a57dbd29d9739b0f42f8342739966a069b6f0ac48ab72a75d9a0625808a5  tools.whl' | shasum -a 256 -c -
+          unzip -j tools.whl ffmpeg/binaries/ffmpeg ffmpeg/binaries/ffprobe -d video-tools
+          chmod +x video-tools/{ffmpeg,ffprobe}
+          echo "$RUNNER_TEMP/video-tools" >> "$GITHUB_PATH"
+      - name: Install Apple Silicon FFmpeg with the full codec set
+        if: matrix.platform == 'macos-arm64'
         run: |
           brew install ffmpeg-full
           echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
