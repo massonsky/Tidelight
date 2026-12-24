@@ -71,7 +71,7 @@ fn compile(native: bool, label: &str, source: &str, stage: ShaderStage) {
             "-sdk",
             "macosx",
             "metal",
-            "-std=metal2.3",
+            "-std=macos-metal2.3",
             "-c",
             "stage.metal",
             "-o",

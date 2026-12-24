@@ -23,8 +23,16 @@ function expectedBytes(name) {
     .replace('</body>\n</html>\n', '\n\n</body></html>'));
 }
 const missing = new Map(sources.map(name => [name, expectedBytes(name)]));
-for (const file of fs.globSync('build/tidelight-*/out/tauri-codegen-assets/*.{css,js,html}', {cwd: release})) {
-  const packed = fs.readFileSync(path.join(release, file));
+// The signing rehearsal symlinks apps/ and Cargo can separate intermediate
+// outputs from final artifacts. Always check against the actual packaged bytes.
+const target = fs.realpathSync(path.resolve(release, android ? '../..' : '..'));
+const generated = fs.globSync('**/tauri-codegen-assets/*', {
+  cwd: target, exclude: ['**/incremental/**', '**/deps/**', '**/.fingerprint/**']
+}).filter(file => /\.(js|css|html)$/.test(file));
+console.log('Generated web assets:', generated.length, 'under', target, 'binary bytes:', binary.length);
+if (!generated.length) throw Error('No Tauri codegen assets under ' + target);
+for (const file of generated) {
+  const packed = fs.readFileSync(path.join(target, file));
   let raw;
   try {
     raw = brotliDecompressSync(packed);
