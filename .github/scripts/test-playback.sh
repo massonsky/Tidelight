@@ -28,13 +28,14 @@ if wireplumber --help | grep -q -- '--profile'; then
   policy=(-p policy)
 elif [[ -f /usr/share/wireplumber/policy.conf ]]; then
   policy=(-c policy.conf)
-  # WirePlumber 0.4 normally creates default metadata in the main profile.
-  # Provide it inside the private daemon without starting hardware monitors.
-  mkdir -p "$XDG_CONFIG_HOME/pipewire/pipewire.conf.d"
-  cat > "$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/90-test-metadata.conf" <<'EOF'
-context.objects = [
-  { factory = metadata args = { metadata.name = default } }
-]
+  # In 0.4 policy.conf only loads the default-nodes API. Add the two
+  # providers from main.lua without loading its hardware monitors.
+  export WIREPLUMBER_CONFIG_DIR="$XDG_CONFIG_HOME/wireplumber"
+  mkdir -p "$WIREPLUMBER_CONFIG_DIR"
+  cp -r /usr/share/wireplumber/{policy.conf,policy.lua.d} "$WIREPLUMBER_CONFIG_DIR/"
+  cat > "$WIREPLUMBER_CONFIG_DIR/policy.lua.d/80-test-defaults.lua" <<'EOF'
+load_module("metadata")
+load_module("default-nodes", { ["use-persistent-storage"] = false })
 EOF
 else
   echo "WirePlumber policy profile unavailable" >&2
